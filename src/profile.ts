@@ -1,5 +1,9 @@
-import type { Query, Attendee, Ticket } from "./db";
-import { escape as e, links, type Item } from "./views";
+import type { Context } from "./context";
+import type { Query } from "./db";
+import { escape as e, links, richText, type Item } from "./views";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import qrcode from "qrcode-generator";
 export const profilePages: Item[] = [
   ["/profile", "My Tickets", "ticket"],
   ["/profile/shifts", "Volunteer Shifts", "calendar"],
@@ -38,100 +42,589 @@ export async function shifts(query: Query, event: number, user?: number) {
     rows.map((s) => [e(s.team), e(s.role), when(s.starts_at), when(s.ends_at)]),
   );
 }
-export async function profile(
-  query: Query,
-  user: Attendee,
-  path: string,
-  reserved: Ticket[],
-) {
-  const { event_id: event, user_id: id } = user;
-  let content = "";
-  switch (path) {
-    case "/profile": {
-      const tickets = await query<{
-        name: string;
-        id: number;
-        created_at: string | null;
-        price: number;
-      }>(
-        `SELECT t.name,p.id,o.created_at,coalesce(ot.price,t.price) price FROM purchased_tickets p
- JOIN ticket_types t ON t.id=p.ticket_type_id LEFT JOIN order_tickets ot ON ot.ticket_id=p.id LEFT JOIN orders o ON o.id=ot.order_id AND o.event_id=t.event_id
- WHERE p.user_id=? AND t.event_id=? AND p.deleted_at IS NULL AND t.deleted_at IS NULL
- AND NOT EXISTS (SELECT 1 FROM ticket_transfer_items i JOIN ticket_transfers x ON x.id=i.ticket_transfer_id
- WHERE i.ticket_type='purchasedTicket' AND i.ticket_id=p.id AND x.completed=0) ORDER BY p.id`,
-        id,
-        event,
-      );
-      content = table(
-        "Your Purchased Tickets",
-        ["Ticket", "Purchase Date", "Price"],
-        tickets.map((t) => [
-          e(t.name) + " (#" + e(t.id) + ")",
-          when(t.created_at),
-          money(t.price),
-        ]),
-      );
-      if (reserved.length)
-        content += table(
-          "Your Reserved Tickets",
-          ["Ticket", "Expires", "Price"],
-          reserved.map((t) => [
-            e(t.name),
-            when(t.expiration_date),
-            money(t.price),
-          ]),
-        );
-      break;
-    }
-    case "/profile/account":
-      content = `<section class="card"><h3>Email address</h3><p>${e(user.email)}</p></section>`;
-      break;
-    case "/profile/shifts":
-      content = await shifts(query, event, id);
-      break;
-    case "/profile/transfers": {
-      const rows = await query<{ id: number; completed: number }>(
-        "SELECT id,completed FROM ticket_transfers WHERE recipient_user_id=? OR recipient_email=? ORDER BY id DESC",
-        id,
-        user.email,
-      );
-      content = table(
-        "Received Ticket Transfers",
-        ["Transfer", "Status"],
-        rows.map((t) => ["#" + e(t.id), t.completed ? "Completed" : "Pending"]),
-      );
-      break;
-    }
-    case "/profile/orders": {
-      const rows = await query<{
-        id: number;
-        created_at: string;
-        total: number;
-      }>(
-        "SELECT id,created_at,total FROM orders WHERE user_id=? AND event_id=? ORDER BY created_at DESC",
-        id,
-        event,
-      );
-      content = table(
-        "Your Orders",
-        ["Order", "Date", "Total"],
-        rows.map((o) => ["#" + e(o.id), when(o.created_at), money(o.total)]),
-      );
-      break;
-    }
-    case "/profile/waivers": {
-      const rows = await query<{ title: string; signed_at: string }>(
-        "SELECT title,signed_at FROM signed_waivers WHERE user_id=? AND event_id=?",
-        id,
-        event,
-      );
-      content = table(
-        "Signed Waivers",
-        ["Waiver", "Signed"],
-        rows.map((w) => [e(w.title), when(w.signed_at)]),
-      );
-      break;
-    }
+
+type Event = {
+  name: string;
+  active: number;
+  lockdown: number;
+  end_date: string;
+  waiver: string | null;
+  signed: number;
+};
+type Ticket = {
+  kind: "purchasedTicket" | "reservedTicket";
+  id: number;
+  name: string;
+  addon: number;
+  code: string | null;
+  created_at: string | null;
+  expiration_date: string | null;
+  price: number;
+  can_send: number;
+};
+const root = "/profile",
+  transfers = root + "/transfers",
+  waivers = root + "/waivers",
+  account = root + "/account",
+  orders = root + "/orders";
+function page(c: Context, body: string) {
+  const [url, title] =
+    profilePages.find(([url]) => url === c.path) ?? profilePages[0];
+  return c.render(
+    title,
+    `<div class="profile"><nav aria-label="My Profile">${links(profilePages, url)}</nav><section>${body}</section></div>`,
+  );
+}
+function error(c: Context, message: string, status = 422) {
+  return c.render(
+    "My Profile",
+    `<p role="alert">${e(message)}</p><a href="/profile">My Tickets</a>`,
+    status,
+  );
+}
+function download(c: Context, file: string, data: string, type = "text/plain") {
+  return new Response(c.req.method === "HEAD" ? null : data, {
+    headers: {
+      "Content-Type": type + "; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${file}"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+}
+function qr(code: string) {
+  const symbol = qrcode(0, "M");
+  symbol.addData(code);
+  symbol.make();
+  return symbol.createSvgTag(7, 28);
+}
+const inventory = `WITH inventory AS (
+ SELECT p.*,ev.waiver,ev.end_date,
+ (p.transferable=1 AND ev.active=1 AND ev.lockdown=0 AND ev.end_date>date(clock.ts)
+ AND NOT EXISTS(SELECT 1 FROM gate_scans WHERE event_id=p.event_id AND user_id=p.user_id)
+ AND (p.kind='purchasedTicket' OR NOT EXISTS(
+ SELECT 1 FROM cart_items ci JOIN carts c ON c.id=ci.cart_id WHERE ci.reserved_ticket_id=p.id
+ AND (c.status='checkout' OR c.expiration_date>clock.ts)))) can_send,
+ (SELECT count(*) FROM ticket_transfer_items i JOIN ticket_transfers x ON x.id=i.ticket_transfer_id
+ WHERE i.ticket_type=p.kind AND i.ticket_id=p.id AND x.completed=0) pending
+ FROM profile_tickets p JOIN events ev ON ev.id=p.event_id CROSS JOIN (SELECT ? ts) clock
+ WHERE p.event_id=? AND p.valid=1 AND ev.deleted_at IS NULL
+ AND (p.kind='purchasedTicket' OR (ev.active=1 AND ev.end_date>date(clock.ts) AND
+ (p.expiration_date>clock.ts OR (p.expiration_date IS NULL AND clock.ts BETWEEN p.sale_start_date AND p.sale_end_date))))
+)`;
+async function tickets(c: Context, event: Event) {
+  const { q, user, now, path } = c;
+  const rows = await q<Ticket>(
+    inventory +
+      " SELECT * FROM inventory WHERE user_id=? AND pending=0 ORDER BY id",
+    now,
+    user.event_id,
+    user.id,
+  );
+  const purchased = rows.filter((t) => t.kind === "purchasedTicket"),
+    reserved = rows.filter((t) => t.kind === "reservedTicket");
+  const needsWaiver = event.waiver && !event.signed;
+  const showCode = event.end_date > now.slice(0, 10) && !needsWaiver;
+  if (path !== root) {
+    const ticket = purchased.find(
+      (t) => path === `/profile/tickets/${t.id}.svg`,
+    );
+    if (!showCode || !ticket?.code) return error(c, "Ticket unavailable.", 404);
+    return download(
+      c,
+      `ticket-${ticket.id}.svg`,
+      qr(ticket.code),
+      "image/svg+xml",
+    );
   }
-  return `<div class="profile"><nav aria-label="My Profile">${links(profilePages, path)}</nav><section>${content}</section></div>`;
+  function link(t: Ticket) {
+    return t.can_send
+      ? `<a href="${transfers}?${t.kind === "purchasedTicket" ? "purchased" : "reserved"}=${t.id}">Transfer</a>`
+      : "";
+  }
+  let body =
+    purchased.length && event.end_date > now.slice(0, 10)
+      ? needsWaiver
+        ? `<p><a href="${waivers}">Sign the waiver</a> to view your QR code.</p>`
+        : "<p>Save your QR code before you travel in case you lose cell service. Bring your photo ID.</p>"
+      : "";
+  body += table(
+    "Your Purchased Tickets",
+    ["Ticket", "Purchase Date", "Price", "Actions"],
+    purchased.map((t) => [
+      label(t),
+      when(t.created_at),
+      money(t.price),
+      link(t) +
+        (showCode && t.code
+          ? `<details><summary>Your QR Code</summary>${qr(t.code)}<p><a download href="/profile/tickets/${t.id}.svg">Download QR code</a></p></details>`
+          : ""),
+    ]),
+  );
+  if (reserved.length)
+    body += table(
+      "Your Reserved Tickets",
+      ["Ticket", "Expires", "Price", "Actions"],
+      reserved.map((t) => [
+        label(t),
+        when(t.expiration_date),
+        money(t.price),
+        link(t),
+      ]),
+    );
+  if (event.active && event.end_date > now.slice(0, 10))
+    body += '<p><a href="/purchase">Purchase Tickets</a></p>';
+  return page(c, body);
+}
+function label(t: Ticket) {
+  return `${e(t.name)} (#${t.id})${t.addon ? " · Add-on" : ""}`;
+}
+async function changeTransfer(c: Context) {
+  const { user, q, now, form } = c;
+  const action = form.get("action");
+  const id = Number(form.get("id"));
+  if (action !== "send" && (!Number.isSafeInteger(id) || id < 1))
+    return error(c, "Invalid transfer.");
+  let changed;
+  if (action === "send") {
+    const email = form.get("recipient_email")?.trim().toLowerCase() ?? "";
+    const items = ["purchased", "reserved"].flatMap((key) =>
+      form.getAll(key).map((id) => ({ kind: key + "Ticket", id: Number(id) })),
+    );
+    if (
+      !items.length ||
+      items.some((i) => !Number.isSafeInteger(i.id) || i.id < 1) ||
+      email === user.email.toLowerCase() ||
+      email.length > 255 ||
+      !/^\S+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      email.split("@").length !== 2
+    )
+      return error(
+        c,
+        "Choose tickets and enter another attendee’s email address.",
+      );
+    changed = await q(
+      inventory +
+        `, selected AS (SELECT DISTINCT value->>'$.kind' kind,value->>'$.id' id FROM json_each(?))
+ INSERT INTO ticket_transfers(sender_user_id,recipient_email,recipient_user_id,created_at,items_json)
+ SELECT ?,?,(SELECT id FROM users WHERE email=? AND deleted_at IS NULL),?,?
+ WHERE (SELECT count(*) FROM inventory JOIN selected USING(kind,id) WHERE user_id=? AND can_send AND pending=0)=?
+ RETURNING id`,
+      now,
+      user.event_id,
+      JSON.stringify(items),
+      user.id,
+      email,
+      email,
+      now,
+      JSON.stringify(items),
+      user.id,
+      items.length,
+    );
+  } else if (action === "accept") {
+    // Require every item to still qualify. A stale item invalidates the entire transfer.
+    changed = await q(
+      inventory +
+        `
+ UPDATE ticket_transfers AS x SET completed=1,recipient_user_id=?,recipient_email=?,accepted_at=?
+ WHERE x.id=? AND completed=0 AND sender_user_id<>?
+ AND (recipient_user_id=? OR (recipient_user_id IS NULL AND recipient_email=?))
+ AND EXISTS(SELECT 1 FROM ticket_transfer_items WHERE ticket_transfer_id=x.id)
+ AND NOT EXISTS(SELECT 1 FROM ticket_transfer_items i LEFT JOIN inventory p
+ ON p.kind=i.ticket_type AND p.id=i.ticket_id AND p.user_id=x.sender_user_id AND p.can_send AND p.pending=1
+ WHERE i.ticket_transfer_id=x.id AND (p.id IS NULL OR (coalesce(p.waiver,'')<>'' AND NOT EXISTS(
+ SELECT 1 FROM signed_waivers w WHERE w.event_id=p.event_id AND w.user_id=? AND w.content=p.waiver))))
+ RETURNING id`,
+      now,
+      user.event_id,
+      user.id,
+      user.email,
+      now,
+      id,
+      user.id,
+      user.id,
+      user.email,
+      user.id,
+    );
+  } else if (action === "cancel") {
+    changed = await q(
+      `DELETE FROM ticket_transfers WHERE id=? AND sender_user_id=? AND completed=0
+ AND EXISTS(SELECT 1 FROM ticket_transfer_items i JOIN profile_tickets p ON p.id=i.ticket_id AND p.kind=i.ticket_type
+ WHERE i.ticket_transfer_id=ticket_transfers.id AND p.event_id=?) RETURNING id`,
+      id,
+      user.id,
+      user.event_id,
+    );
+  } else return error(c, "Unknown transfer action.");
+  return changed.length
+    ? c.redirect(transfers)
+    : error(
+        c,
+        "Transfer unavailable. Check ticket eligibility and sign any required waiver.",
+        409,
+      );
+}
+
+async function transferList(c: Context, event: Event) {
+  const { user, q, now } = c;
+  const rows = await q<{
+    id: number;
+    sender_user_id: number;
+    recipient_email: string;
+    completed: number;
+    created_at: string;
+    items: string;
+  }>(
+    `
+ SELECT x.id,x.sender_user_id,x.recipient_email,x.completed,x.created_at,
+ group_concat(p.name||' (#'||p.id||')'||CASE WHEN p.kind='reservedTicket' THEN ' reserved' ELSE '' END,', ') items
+ FROM ticket_transfers x JOIN ticket_transfer_items i ON i.ticket_transfer_id=x.id
+ JOIN profile_tickets p ON p.kind=i.ticket_type AND p.id=i.ticket_id
+ WHERE p.event_id=? AND (x.sender_user_id=? OR x.recipient_user_id=? OR (x.recipient_user_id IS NULL AND x.recipient_email=?))
+ GROUP BY x.id ORDER BY x.completed,x.id DESC`,
+    user.event_id,
+    user.id,
+    user.id,
+    user.email,
+  );
+  const open =
+    event.active && !event.lockdown && event.end_date > now.slice(0, 10);
+  let body = "";
+  if (open) {
+    const options = await q<Ticket>(
+      inventory +
+        " SELECT * FROM inventory WHERE user_id=? AND can_send AND pending=0 ORDER BY kind,id",
+      now,
+      user.event_id,
+      user.id,
+    );
+    const params = new URL(c.req.url).searchParams;
+    if (options.length)
+      body += `<form class="card" method="post"><h2>Start a new Ticket Transfer</h2>
+ <label>Recipient email <input type="email" required maxlength="255" name="recipient_email"></label>
+ <fieldset><legend>Choose tickets</legend>${options
+   .map((t) => {
+     const key = t.kind === "purchasedTicket" ? "purchased" : "reserved";
+     return `<label><input type="checkbox" name="${key}" value="${t.id}" ${params.get(key) === String(t.id) ? "checked" : ""}> ${label(t)} · ${key}</label>`;
+   })
+   .join(
+     "",
+   )}</fieldset><p>Check the email carefully. Tell the recipient to open Ticket Transfers. You can cancel until they accept.</p>
+ <button name="action" value="send">Send transfer</button></form>`;
+  } else body += "<p>Transfers are closed for this event.</p>";
+  return page(
+    c,
+    body +
+      table(
+        "Ticket Transfers",
+        ["Tickets", "Sent To", "Date", "Status", "Actions"],
+        rows.map((x) => {
+          const sent = x.sender_user_id === user.id;
+          const action = sent ? "cancel" : "accept";
+          const button = `<form method="post"><input type="hidden" name="id" value="${x.id}"><button name="action" value="${action}">${sent ? "Cancel" : "Accept"}</button></form>`;
+          return [
+            e(x.items),
+            sent ? e(x.recipient_email) : "You",
+            when(x.created_at),
+            x.completed
+              ? "Completed"
+              : event.end_date <= now.slice(0, 10)
+                ? "Expired"
+                : "Pending",
+            x.completed || !open
+              ? ""
+              : !sent && event.waiver && !event.signed
+                ? `<a href="${waivers}">Sign waiver to accept</a>`
+                : button,
+          ];
+        }),
+      ),
+  );
+}
+
+type Account = {
+  name: string | null;
+  preferred_name: string | null;
+  birthday: string | null;
+  email: string;
+  created_at: string | null;
+};
+async function details(c: Context) {
+  return (
+    await c.q<Account>(
+      "SELECT name,preferred_name,birthday,email,created_at FROM users WHERE id=?",
+      c.user.id,
+    )
+  )[0];
+}
+async function accountPage(c: Context, event: Event) {
+  const { user, q, form } = c;
+  const info = await details(c);
+  if (c.req.method === "POST") {
+    if (event.lockdown) return error(c, "Account changes are locked.", 403);
+    if (form.get("action") === "delete") {
+      if (form.get("confirm") !== user.email)
+        return error(c, "Enter your email address to confirm deletion.");
+      await q("UPDATE users SET deleted_at=? WHERE id=?", c.now, user.id);
+
+      return c.redirect("/login");
+    }
+    if (form.get("action") !== "save")
+      return error(c, "Unknown account action.");
+    const preferred = form.get("preferred_name")?.trim() ?? "";
+    const name = info.name || form.get("name")?.trim();
+    if (!name || name.length > 255 || preferred.length > 255)
+      return error(
+        c,
+        "Enter a legal name and keep each name within 255 characters.",
+      );
+    await q(
+      "UPDATE users SET preferred_name=nullif(?,''),name=coalesce(nullif(name,''),?) WHERE id=?",
+      preferred,
+      name,
+      user.id,
+    );
+    return c.redirect(account);
+  }
+  return page(
+    c,
+    `<section class="card"><details><summary>Click to view legal name and birthday</summary><p>${e(info.name)} · ${e(info.birthday)}</p></details>
+ <p>Preferred name · ${e(info.preferred_name || "None")}</p><p>Email · ${e(info.email)}</p><p>Account created · ${when(info.created_at)}</p>
+ <p>Contact ${e(c.config.MAIL_FROM)} for legal name or birthday corrections.</p></section>
+ ${
+   event.lockdown
+     ? "<p>Account changes are locked for this event.</p>"
+     : `<form method="post" class="card"><h2>Edit Account Details</h2>
+ ${info.name ? "" : '<label>Legal name (cannot be changed later) <input required name="name" maxlength="255"></label>'}
+ <label>Preferred name <input name="preferred_name" maxlength="255" value="${e(info.preferred_name)}"></label>
+ <button name="action" value="save">Save changes</button>
+ <p><a href="/password">Change password</a> · <a href="/email">Change email</a></p></form>`
+ }
+ <section class="card"><h2>Privacy</h2><a href="/privacy-policy">Privacy policy</a> · <a href="/profile/account.json" download>Download my data</a>
+ ${event.lockdown ? "" : `<details><summary>Delete Account</summary><form method="post"><p>This cannot be undone. You will lose access to all your tickets.</p><label>Confirm your email <input type="email" required name="confirm"></label><button name="action" value="delete">Delete Account</button></form></details>`}</section>`,
+  );
+}
+
+type Signed = {
+  id: number;
+  event: string;
+  title: string;
+  signature: string;
+  content: string;
+  signed_at: string;
+};
+async function signed(c: Context) {
+  return c.q<Signed>(
+    `SELECT w.id,e.name event,w.title,w.signature,w.content,w.signed_at FROM signed_waivers w JOIN events e ON w.event_id=e.id WHERE w.user_id=? ORDER BY w.signed_at DESC`,
+    c.user.id,
+  );
+}
+async function waiverPage(c: Context, event: Event) {
+  const { user, q, form } = c;
+  const info = await details(c);
+  const version = bytesToHex(sha256(utf8ToBytes(event.waiver ?? "")));
+  const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
+  if (c.req.method === "POST") {
+    const signature = normalize(form.get("signature") ?? "");
+    if (
+      !signature ||
+      signature.toLowerCase() !== normalize(info.name ?? "").toLowerCase()
+    )
+      return error(
+        c,
+        "Sign with your full legal name as listed in Account Details.",
+      );
+    if (
+      !event.waiver ||
+      event.signed ||
+      !event.active ||
+      event.end_date <= c.now.slice(0, 10) ||
+      event.lockdown ||
+      form.get("version") !== version
+    )
+      return error(
+        c,
+        "Waiver unavailable or changed. Review the current waiver before signing.",
+        409,
+      );
+    const rows = await q(
+      `INSERT INTO signed_waivers(event_id,user_id,title,signature,content,signed_at)
+ SELECT id,?,coalesce(nullif(waiver_title,''),name||' waiver'),?,waiver,? FROM events WHERE id=? AND waiver=?
+ AND NOT EXISTS(SELECT 1 FROM signed_waivers WHERE event_id=events.id AND user_id=? AND content=events.waiver) RETURNING id`,
+      user.id,
+      signature,
+      c.now,
+      user.event_id,
+      event.waiver,
+      user.id,
+    );
+    return rows.length
+      ? c.redirect(waivers)
+      : error(c, "Waiver changed or already signed.", 409);
+  }
+  const records = await signed(c);
+  if (c.path !== waivers) {
+    const w = records.find((w) => c.path === `${waivers}/${w.id}.txt`);
+    return w
+      ? download(
+          c,
+          `waiver-${w.id}.txt`,
+          `${w.event} — ${w.title}\n\n${w.content ?? ""}\n\nSigned by ${w.signature ?? ""} on ${w.signed_at} UTC`,
+        )
+      : error(c, "Waiver not found.", 404);
+  }
+  let body = "";
+  if (
+    event.waiver &&
+    !event.signed &&
+    event.active &&
+    !event.lockdown &&
+    event.end_date > c.now.slice(0, 10)
+  ) {
+    body = `<section class="card"><h2>${e(event.name)} waiver</h2><div class="prose">${richText(event.waiver)}</div>
+ ${
+   info.name
+     ? `<form method="post"><input type="hidden" name="version" value="${version}">
+ <p>I agree to the terms of this waiver and understand I am signing it electronically.</p>
+ <label>Full legal name as listed in your profile <input required name="signature" maxlength="255"></label><button>Sign Waiver</button></form>`
+     : `<a href="${account}">Add your legal name to sign</a>`
+ }</section>`;
+  }
+  return page(
+    c,
+    body +
+      table(
+        "Signed Waivers",
+        ["Event", "Waiver", "Signed", "Details"],
+        records.map((w) => [
+          e(w.event),
+          e(w.title),
+          when(w.signed_at),
+          `<details><summary>View</summary>${richText(w.content)}<p>${e(w.signature)}</p><a href="${waivers}/${w.id}.txt" download>Download waiver</a></details>`,
+        ]),
+      ),
+  );
+}
+
+type Order = {
+  id: number;
+  event: string;
+  created_at: string;
+  total: number;
+  tax: number;
+  fees: number;
+  refunded: number;
+  items: string | null;
+};
+async function orderHistory(c: Context) {
+  return c.q<Order>(
+    `SELECT o.id,e.name event,o.created_at,o.total,o.tax,o.fees,o.refunded,
+ group_concat(coalesce(ci.name,t.name)||' (#'||p.id||')  $'||printf('%.2f',ot.price),char(10)) items
+ FROM orders o JOIN events e ON e.id=o.event_id LEFT JOIN order_tickets ot ON ot.order_id=o.id
+ LEFT JOIN purchased_tickets p ON p.id=ot.ticket_id LEFT JOIN ticket_types t ON t.id=p.ticket_type_id
+ LEFT JOIN cart_items ci ON ci.id=p.cart_item_id WHERE o.user_id=? GROUP BY o.id ORDER BY o.created_at DESC`,
+    c.user.id,
+  );
+}
+function receipt(o: Order) {
+  return [
+    o.event,
+    "Order #" + o.id,
+    o.created_at + " UTC",
+    o.refunded ? "Refunded" : "Complete",
+    o.items,
+    "Tax " + money(o.tax),
+    "Fees " + money(o.fees),
+    "Total " + money(o.total),
+  ].join("\n");
+}
+async function orderPage(c: Context) {
+  const rows = await orderHistory(c);
+  if (c.path !== orders) {
+    const order = rows.find((o) => c.path === `${orders}/${o.id}.txt`);
+    return order
+      ? download(c, `order-${order.id}.txt`, receipt(order))
+      : error(c, "Order not found.", 404);
+  }
+  return page(
+    c,
+    table(
+      "Your Orders",
+      ["Order", "Event", "Date", "Status", "Total", "Receipt"],
+      rows.map((o) => [
+        "#" + o.id,
+        e(o.event),
+        when(o.created_at),
+        o.refunded ? "Refunded" : "Complete",
+        money(o.total),
+        `<details><summary>Details</summary><p>${e(receipt(o)).replaceAll("\n", "<br>")}</p><a href="${orders}/${o.id}.txt" download>Download receipt</a></details>`,
+      ]),
+    ),
+  );
+}
+async function exportData(c: Context) {
+  const id = c.user.id;
+  const data = {
+    account: await details(c),
+    orders: await orderHistory(c),
+    waivers: await signed(c),
+    tickets: await c.q(
+      "SELECT kind,id,event_id,name,price,expiration_date FROM profile_tickets WHERE user_id=? AND valid",
+      id,
+    ),
+    shifts: await c.q(
+      "SELECT event_id,team,role,starts_at,ends_at FROM volunteer_shifts JOIN shift_signups ON shift_id=id WHERE user_id=?",
+      id,
+    ),
+    transfers: await c.q(
+      "SELECT id,recipient_email,completed,created_at,accepted_at FROM ticket_transfers WHERE sender_user_id=? OR recipient_user_id=? OR (recipient_user_id IS NULL AND recipient_email=?)",
+      id,
+      id,
+      c.user.email,
+    ),
+  };
+  return download(
+    c,
+    "profile.json",
+    JSON.stringify(data, null, 2),
+    "application/json",
+  );
+}
+export async function profileAction(c: Context): Promise<Response> {
+  const { path, req, q, user } = c;
+  const post = req.method === "POST";
+  if (
+    !["GET", "HEAD", "POST"].includes(req.method) ||
+    (post && ![account, transfers, waivers].includes(path))
+  )
+    return error(c, "Method not allowed.", 405);
+  const [event] = await q<Event>(
+    `SELECT name,active,end_date,waiver,(lockdown OR (SELECT lockdown FROM settings WHERE id=1)) lockdown,
+ EXISTS(SELECT 1 FROM signed_waivers WHERE event_id=events.id AND user_id=? AND content=events.waiver) signed
+ FROM events WHERE id=? AND deleted_at IS NULL`,
+    user.id,
+    user.event_id,
+  );
+  if (!event) return error(c, "Event not found.", 404);
+  if (path === root || path.startsWith(root + "/tickets/"))
+    return tickets(c, event);
+  if (path === account) return accountPage(c, event);
+  if (path === account + ".json") return exportData(c);
+  if (path === transfers) {
+    if (!post) return transferList(c, event);
+    if (!event.active || event.lockdown || event.end_date <= c.now.slice(0, 10))
+      return error(c, "Transfers are closed.", 403);
+    return changeTransfer(c);
+  }
+  if (path === waivers || path.startsWith(waivers + "/"))
+    return waiverPage(c, event);
+  if (path === orders || path.startsWith(orders + "/")) return orderPage(c);
+  if (path === root + "/shifts")
+    return page(
+      c,
+      (await shifts(q, user.event_id, user.id)) +
+        '<p><a href="/volunteer">Manage volunteer shifts</a></p>',
+    );
+  return error(c, "Page not found.", 404);
 }

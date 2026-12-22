@@ -1,8 +1,17 @@
+import { allowed, sections, gateMenu } from "./access";
+import type { Attendee, EventInfo } from "./db";
 import theme from "../dist/theme.css?raw";
 import { Parser } from "htmlparser2";
 import privacy from "../views/privacy-policy.html?raw";
 import terms from "../views/terms-of-service.html?raw";
 export type Config = {
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  SALES_TAX_RATE?: string;
+  STRIPE_FEE_PERCENTAGE?: string;
+  STRIPE_FEE_FLAT?: string;
+  APP_KEY?: string;
+  RESEND_API_KEY?: string;
   ORG_NAME: string;
   MAIL_FROM: string;
   APP_URL: string;
@@ -65,6 +74,11 @@ export function richText(source: string | null) {
   return out;
 }
 const paths = {
+  ban: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+  lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+  chart: "M4 19v-6h3v6zM11 19V9h3v10zM18 19V4h3v15z",
+  bell: "M5 10a7 7 0 1 1 14 0q0 5 2 7H3q2-2 2-7M10 20q2 3 4 0",
   home: "M2 11 12 1.8 22 11M4 9v11q0 1 1 1h5v-7h4v7h5q1 0 1-1V9",
   profile:
     "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5.5 18q6.5-7 13 0",
@@ -115,14 +129,12 @@ export function login(config: Config, error = false) {
     "Sign in",
     `<main class="auth"><section class="card">${brand}
  <h1>Sign in</h1>
- <p>or <button type="button" popovertarget="signup">sign up for an account</button></p>
- <div popover id="signup" class="help"><h2>Account access</h2><p>This preview uses invited accounts. Ask your event organizer for an email address and access token.</p><button popovertarget="signup">Close</button></div>
- <div popover id="recover" class="help"><h2>Forgot password?</h2><p>Use your demo access token as the password. Ask your organizer for a new token if yours expired.</p><button popovertarget="recover">Close</button></div>
+ <p>or <a href="/register">sign up for an account</a></p>
  <form method="post" action="/login">
- ${error ? '<p role="alert">Check your email address and access token. Your token may have expired.</p>' : ""}
+ ${error ? '<p role="alert">Check your email address and password.</p>' : ""}
  <div><label for="email">Email address<sup>*</sup></label><input id="email" type="email" name="email" required autocomplete="username" maxlength="254"></div>
- <div><div class="field-label"><label for="token">Password<sup>*</sup></label><button type="button" popovertarget="recover">Forgot password?</button></div>
- <div class="password"><input id="token" name="token" type="password" placeholder="Use your demo access token" required pattern="[0-9a-f]{64}" maxlength="64" autocomplete="off"><button id="reveal" type="button" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div>
+ <div><div class="field-label"><label for="token">Password<sup>*</sup></label><a href="/forgot-password">Forgot password?</a></div>
+ <div class="password"><input id="token" name="token" type="password" required maxlength="256" autocomplete="current-password"><button id="reveal" type="button" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div>
  <label class="remember"><input type="checkbox" name="remember">Remember me</label>
  <button class="primary">Sign in</button></form></section></main>`,
   );
@@ -133,27 +145,67 @@ export function panel(
   title: string,
   body: string,
   path: string,
-  event: { name: string; active: number; tickets_locked: number },
+  event: EventInfo,
+  user: Attendee,
+  events: { id: number; name: string }[],
 ) {
+  const admin = path.startsWith("/admin"),
+    gate = path.startsWith("/gate"),
+    staff = admin || gate;
+  const logo = admin
+    ? brand
+        .replace('href="/"', 'href="/admin"')
+        .replace("/logo-text", "/admin-logo-text")
+    : brand;
   const items: Item[] = [
     ["/", "Dashboard", "home"],
     ["/profile", "My Profile", "profile"],
   ];
   if (event.active) items.push(["/purchase", "Purchase Tickets", "ticket"]);
   items.push(["/volunteer", "Volunteer", "calendar"]);
-  const profile = path.startsWith("/profile");
-  const navigation = `<div class="event">${escape(event.name)}</div><nav aria-label="Main">${links(items, profile ? "/profile" : path)}</nav>`;
-  const notice = event.tickets_locked
-    ? "Ticket sales are closed for this event."
-    : "POTION is in read-only mode for this preview.";
+  if (event.voting_enabled)
+    items.push(["/art-grants", "Art Grants", "document"]);
+  const others: Item[] = [];
+  if (staff) others.push(["/", "Return to Main Site", "home"]);
+  if (!admin && allowed(user)) others.push(["/admin", "Admin Site", "lock"]);
+  if (!gate && (user.gate || user.admin))
+    others.push(["/gate", "Gate Site", "ticket"]);
+  const current = path
+    .split("/")
+    .slice(0, staff ? 3 : 2)
+    .join("/");
+  const menu = admin
+    ? sections
+        .map(([label, list]) => {
+          const entries = list.filter(([url]) =>
+            allowed(user, url.split("/")[2]),
+          );
+          return entries.length
+            ? (label ? "<h3>" + label + "</h3>" : "") + links(entries, current)
+            : "";
+        })
+        .join("")
+    : links(gate ? gateMenu : items, current);
+  const selection =
+    staff || events.length > 1
+      ? `<form class="switch" method="post" action="${admin ? "/admin" : gate ? "/gate" : ""}/select"><select aria-label="Event" name="event">${events.some((row) => row.id === user.event_id) ? "" : `<option value="">${escape(event.name)}</option>`}${events.map((row) => `<option value="${row.id}" ${user.event_id === row.id ? "selected" : ""}>${escape(row.name)}</option>`).join("")}</select><button>Select</button></form>`
+      : `<div class="event">${escape(event.name)}</div>`;
+  const navigation = `${selection}<nav aria-label="Main">${menu}${others.length ? "<hr>" + links(others, path) : ""}</nav>`;
+  const notice =
+    user.global_lock || event.lockdown
+      ? escape(user.banner || "POTION is in read-only mode.")
+      : event.tickets_locked && !staff
+        ? "Ticket sales are closed for this event."
+        : "";
   return layout(
     config,
     title,
-    `<header><button class="hamburger" popovertarget="drawer" aria-label="Open navigation">${icon("menu")}</button>${brand}
+    `<header><button class="hamburger" popovertarget="drawer" aria-label="Open navigation">${icon("menu")}</button>${logo}
+ <a class="bell" href="/notifications" aria-label="Notifications">${icon("bell")}${user.unread || ""}</a>
  <button class="account" popovertarget="user-menu" aria-label="Account menu">${avatar}</button>
  <div popover id="user-menu"><a href="/profile/account">My Profile</a><form method="post" action="/logout"><button>Sign out</button></form></div></header>
- <aside class="sidebar">${navigation}</aside><aside id="drawer" popover>${brand}${navigation}</aside>
- <main><div class="notice">${notice}</div>${profile ? '<a class="breadcrumb" href="/profile">My Profile</a>' : ""}<h1>${escape(title)}</h1>${body}</main>`,
-    "panel",
+ <aside class="sidebar">${navigation}</aside><aside id="drawer" popover>${logo}${navigation}</aside>
+ <main>${notice ? `<div class="notice">${notice}</div>` : ""}${path.startsWith("/profile") ? '<a class="breadcrumb" href="/profile">My Profile</a>' : ""}<h1>${escape(title)}</h1>${body}</main>`,
+    "panel" + (admin ? " management" : gate ? " gate" : ""),
   );
 }

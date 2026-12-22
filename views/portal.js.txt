@@ -12,3 +12,67 @@ document.querySelectorAll("time[datetime]").forEach((time) => {
     time.textContent = date.toLocaleString("en-US", {month:"long",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
   }
 });
+document.addEventListener("submit", (event) => {
+  const message = event.submitter?.dataset.confirm;
+  if (message && !confirm(message)) event.preventDefault();
+});
+document.querySelectorAll("[data-all]").forEach((all) => {
+  all.addEventListener("change", () => {
+    all.closest("form").querySelectorAll('input[name="id"]').forEach((box) => {
+      box.checked = all.checked;
+    });
+  });
+});
+document.querySelectorAll("input[data-fill]").forEach((input) => {
+  input.addEventListener("change", async () => {
+    if (input.files[0]) input.form.elements[input.dataset.fill].value = await input.files[0].text();
+  });
+});
+// The server reduces submitted markup to the same small set of tags.
+document.querySelectorAll("textarea[data-rich]").forEach((source) => {
+  const box = document.createElement("div");
+  box.className = "rich-editor prose prose-invert";
+  const bar = document.createElement("div");
+  bar.className = "toolbar";
+  const page = document.createElement("div");
+  page.contentEditable = "true";
+  page.role = "textbox";
+  page.ariaMultiLine = "true";
+  page.ariaLabel = "Content";
+  page.innerHTML = source.value;
+  const run = (command, value) => {
+    page.focus();
+    document.execCommand(command, false, value);
+    source.value = page.innerHTML;
+  };
+  document.execCommand("defaultParagraphSeparator", false, "p");
+  for (const [label, command, value] of [
+    ["Bold", "bold"],
+    ["Italic", "italic"],
+    ["Heading", "formatBlock", "h2"],
+    ["Subheading", "formatBlock", "h3"],
+    ["Paragraph", "formatBlock", "p"],
+    ["Bullets", "insertUnorderedList"],
+    ["Numbers", "insertOrderedList"],
+    ["Quote", "formatBlock", "blockquote"],
+    ["Link", "createLink"],
+    ["Unlink", "unlink"],
+  ]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", () => {
+      const target = command === "createLink" ? prompt("Link address") : value;
+      if (command !== "createLink" || target) run(command, target);
+    });
+    bar.append(button);
+  }
+  page.addEventListener("input", () => {
+    source.value = page.innerHTML;
+  });
+  box.append(bar, page);
+  // Outside the label, so clicks on the editor don't trigger its first button.
+  source.closest("label").after(box);
+  source.hidden = true;
+});

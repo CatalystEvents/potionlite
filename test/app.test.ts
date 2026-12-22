@@ -16,6 +16,10 @@ let db: Database;
 beforeEach(() => {
   db = new Database(":memory:");
   db.exec(schema);
+  for (const file of [...new Bun.Glob("migrations/*.sql").scanSync(".")]
+    .sort()
+    .slice(1))
+    db.exec(readFileSync(file, "utf8"));
   db.exec(demo);
 });
 afterEach(() => db.close());
@@ -81,7 +85,7 @@ test("session expiry is exclusive", async () => {
 });
 test("explicit event selection and soft deletion", async () => {
   db.exec(
-    "INSERT INTO events VALUES (2,'Other event',NULL,'2029-01-01','2029-01-02',1,0,NULL); UPDATE sessions SET active_event_id=2",
+    "INSERT INTO events (id,name,location,start_date,end_date,active,tickets_locked,deleted_at) VALUES (2,'Other event',NULL,'2029-01-01','2029-01-02',1,0,NULL); UPDATE sessions SET active_event_id=2",
   );
   expect(await tickets()).not.toContain("Weekend pass");
   expect(await tickets()).not.toContain("Volunteer pass");
@@ -99,9 +103,9 @@ test("dashboard preserves formatting and strips unsafe markup", async () => {
 });
 test("inclusive sale boundaries, admission first, active cart holds and purchased count", async () => {
   db.exec(`UPDATE ticket_types SET quantity=2,sale_start_date='2027-04-20 12:00:00',sale_end_date='2027-04-20 12:00:00' WHERE id=2;
- INSERT INTO purchased_tickets VALUES (1,2,1,NULL,NULL);
- INSERT INTO carts VALUES (1,'2027-04-20 12:00:01');
- INSERT INTO cart_items VALUES (1,1,2,1)`);
+ INSERT INTO purchased_tickets (id,ticket_type_id,user_id,reserved_ticket_id,deleted_at) VALUES (1,2,1,NULL,NULL);
+ INSERT INTO carts (id,expiration_date) VALUES (1,'2027-04-20 12:00:01');
+ INSERT INTO cart_items (id,cart_id,ticket_type_id,quantity) VALUES (1,1,2,1)`);
   expect(await tickets()).not.toContain("Weekend pass");
   db.exec("UPDATE carts SET expiration_date='2027-04-20 12:00:00'");
   expect(await tickets()).toMatch(/Weekend pass.*Parking/);
@@ -113,13 +117,15 @@ test("inclusive sale boundaries, admission first, active cart holds and purchase
 test("reservation eligibility, transfer notices and past purchases", async () => {
   expect(await tickets()).toContain("Volunteer pass");
   db.exec(
-    "INSERT INTO ticket_transfers VALUES(1,'demo@example.org',NULL,0); INSERT INTO ticket_transfer_items VALUES(1,'reservedTicket',1)",
+    "INSERT INTO ticket_transfers (id,recipient_email,recipient_user_id,completed) VALUES(1,'demo@example.org',NULL,0); INSERT INTO ticket_transfer_items VALUES(1,'reservedTicket',1)",
   );
   expect(await tickets()).not.toContain("Volunteer pass");
   expect(await (await get("/")).text()).toContain("pending ticket transfers");
   db.exec("UPDATE ticket_transfers SET completed=1");
   expect(await tickets()).toContain("Volunteer pass");
-  db.exec("INSERT INTO purchased_tickets VALUES(1,3,1,1,'2026-01-01')");
+  db.exec(
+    "INSERT INTO purchased_tickets (id,ticket_type_id,user_id,reserved_ticket_id,deleted_at) VALUES(1,3,1,1,'2026-01-01')",
+  );
   expect(await tickets()).not.toContain("Volunteer pass");
 });
 test("reservations without a deadline follow sale dates and ownership", async () => {
@@ -183,10 +189,10 @@ test("sign-in form checks the supplied account and honors Remember me", async ()
     "Max-Age",
   );
 });
-const profileSchema = await Bun.file("migrations/0002_profile.sql").text();
+import { readFileSync } from "node:fs";
 const showcase = await Bun.file("test/showcase.sql").text();
 test("the showcase profile reads only the current attendee's data", async () => {
-  db.exec(profileSchema + "DELETE FROM sessions;" + showcase);
+  db.exec("DELETE FROM sessions;" + showcase);
   for (const [path, expected] of [
     ["/profile", "Weekend pass (#108)"],
     ["/profile/account", "jordan@example.org"],

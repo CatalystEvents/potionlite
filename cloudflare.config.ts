@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, triggers } from "cf/config";
 
 export const databaseId = "70de2192-cb1f-48f2-a7ee-2bda220d5d32";
 export default defineConfig(({ mode }) => {
@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
       workersDev: false,
       previewUrls: false,
       domains: local ? [] : ["potionlite.sparkatl.xyz"],
+      triggers: [triggers.scheduled({ schedule: "0 * * * *" })],
       env: {
         ORG_NAME: bindings.text(
           showcase ? "Lantern Lake Arts Collective" : "Organization",

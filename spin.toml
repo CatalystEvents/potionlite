@@ -8,6 +8,13 @@ org_name = { default = "Organization" }
 mail_from = { default = "contact@example.org" }
 app_url = { default = "http://localhost:3000" }
 default_event_id = { default = "1" }
+stripe_secret_key = { default = "", secret = true }
+stripe_webhook_secret = { default = "", secret = true }
+sales_tax_rate = { default = "" }
+stripe_fee_percentage = { default = "" }
+stripe_fee_flat = { default = "" }
+resend_api_key = { default = "", secret = true }
+app_key = { default = "", secret = true }
 
 [[trigger.http]]
 route = "/..."
@@ -16,10 +23,18 @@ component = "potion"
 [component.potion]
 source = "dist/potion.wasm"
 sqlite_databases = ["default"]
+allowed_outbound_hosts = ["https://api.stripe.com", "https://api.resend.com"]
 [component.potion.variables]
 org_name = "{{ org_name }}"
 mail_from = "{{ mail_from }}"
 app_url = "{{ app_url }}"
 default_event_id = "{{ default_event_id }}"
+stripe_secret_key = "{{ stripe_secret_key }}"
+stripe_webhook_secret = "{{ stripe_webhook_secret }}"
+sales_tax_rate = "{{ sales_tax_rate }}"
+stripe_fee_percentage = "{{ stripe_fee_percentage }}"
+stripe_fee_flat = "{{ stripe_fee_flat }}"
+resend_api_key = "{{ resend_api_key }}"
+app_key = "{{ app_key }}"
 [component.potion.build]
 command = "bun run build:spin"

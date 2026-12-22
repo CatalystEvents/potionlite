@@ -1,0 +1,44 @@
+const video = document.querySelector("#reader");
+const toggle = document.querySelector("#camera");
+const statusText = document.querySelector("#camera-status");
+const code = document.querySelector("#ticket-code");
+function stopCamera() {
+  video.srcObject?.getTracks().forEach(track => track.stop());
+  video.srcObject = null;
+  video.hidden = true;
+  toggle.textContent = "Start camera";
+  statusText.textContent = "";
+}
+window.addEventListener("pagehide", stopCamera);
+toggle.addEventListener("click", async () => {
+  if (video.srcObject) return stopCamera();
+  toggle.disabled = true;
+  try {
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } }
+    });
+    video.srcObject = stream;
+    video.hidden = false;
+    await video.play();
+    toggle.textContent = "Stop camera";
+    toggle.disabled = false;
+    statusText.textContent = "Hold the ticket QR code in view.";
+    while (video.srcObject === stream) {
+      const [result] = await detector.detect(video);
+      if (video.srcObject !== stream) break;
+      if (result?.rawValue) {
+        stopCamera();
+        code.value = result.rawValue;
+        code.form.requestSubmit();
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, 120));
+    }
+  } catch {
+    stopCamera();
+    statusText.textContent = "Camera scanning unavailable. Enter a ticket code or search for the attendee.";
+  } finally {
+    toggle.disabled = false;
+  }
+});

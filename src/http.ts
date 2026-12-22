@@ -11,6 +11,14 @@ const config = {
   MAIL_FROM: required("MAIL_FROM"),
   APP_URL: required("APP_URL"),
   DEFAULT_EVENT_ID: required("DEFAULT_EVENT_ID"),
+  // Integrations stay disabled until these are set.
+  STRIPE_SECRET_KEY: Bun.env.STRIPE_SECRET_KEY,
+  STRIPE_WEBHOOK_SECRET: Bun.env.STRIPE_WEBHOOK_SECRET,
+  SALES_TAX_RATE: Bun.env.SALES_TAX_RATE,
+  STRIPE_FEE_PERCENTAGE: Bun.env.STRIPE_FEE_PERCENTAGE,
+  STRIPE_FEE_FLAT: Bun.env.STRIPE_FEE_FLAT,
+  RESEND_API_KEY: Bun.env.RESEND_API_KEY,
+  APP_KEY: Bun.env.APP_KEY,
 };
 const endpoint =
   "https://api.cloudflare.com/client/v4/accounts/" +
