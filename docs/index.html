@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Potion Lite — An open-source participant portal for burns</title>
+    <title>Potion Lite — An open-source event portal for burns</title>
     <meta
       name="description"
-      content="Give participants a place to check arrival details, ticket availability, reservations and transfer notices. Explore the open-source Potion Lite preview."
+      content="Sell tickets, schedule volunteers, fund art and check people in at the gate. Potion Lite is an open-source event portal for burns."
     />
     <link rel="icon" href="mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="site.css" />
@@ -52,12 +52,13 @@
       <section class="hero wrap">
         <div class="intro">
           <p class="eyebrow">
-            <svg><use href="#star" /></svg> Open-source participant portal
+            <svg><use href="#star" /></svg> Open-source event portal
           </p>
           <h1>Your burn,<br /><em>in one place.</em></h1>
           <p class="lead">
-            Give participants one place to check their tickets, find their
-            volunteer shifts, and see when the gate opens.
+            Participants buy tickets, pick volunteer shifts, and vote on art
+            grants. Organizers run it all from one admin panel, right through to
+            gate check-in.
           </p>
           <div class="flex items-center flex-wrap gap-x-8 gap-y-5">
             <a class="button" href="#tour"
@@ -87,7 +88,7 @@
               <h2>Inside Potion Lite</h2>
             </div>
             <div class="arrows flex items-center gap-3">
-              <span id="count" aria-hidden="true">01 / 08</span
+              <span id="count" aria-hidden="true">01 / 12</span
               ><button aria-label="Previous screenshot" id="prev">
                 <svg class="rotate-180"><use href="#arrow" /></svg></button
               ><button aria-label="Next screenshot" id="next">
@@ -100,44 +101,49 @@
               <button
                 aria-pressed="true"
                 data-name="dashboard"
-                data-alt="Lantern Lake dashboard with two notices, check-in instructions and a Friday schedule."
+                data-alt="Lantern Lake dashboard with check-in instructions, a Friday schedule and notices about a reservation and a transfer."
               >
                 Event dashboard<span
                   >See arrival instructions, opening times, and personal
                   reminders before heading out.</span
-                >
-              </button>
-              <button
-                aria-pressed="false"
-                data-name="profile"
-                data-alt="My Tickets showing a purchased pass and a reservation."
-              >
-                My profile<span
-                  >Review your tickets, orders, volunteer shifts, and signed
-                  waivers.</span
-                >
-              </button>
-              <button
-                aria-pressed="false"
-                data-name="volunteer"
-                data-alt="Volunteer shift schedule with teams and local start times."
-              >
-                Volunteering<span
-                  >Check when each crew is on duty, with times shown in your
-                  local time zone.</span
-                >
-              </button>
-              <button
+                ></button
+              ><button
                 aria-pressed="false"
                 data-name="tickets"
                 data-alt="Weekend and day ticket prices, a car camping add-on, and a reserved crew pass."
               >
-                Ticket availability<span
-                  >Compare passes and add-ons alongside a personal reservation
-                  and its deadline. This preview doesn’t take payments.</span
-                >
-              </button>
-              <button
+                Ticket sales<span
+                  >Choose passes and add-ons, claim a personal reservation, then
+                  check out with Stripe.</span
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="profile"
+                data-alt="My Tickets showing a purchased pass with its QR code and transfer actions, and a reservation."
+              >
+                My profile<span
+                  >Show a QR code at the gate, transfer a ticket, or review
+                  orders, shifts, and signed waivers.</span
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="volunteer"
+                data-alt="Volunteer Signups with a booked setup shift and two teams."
+              >
+                Volunteering<span
+                  >Join a crew, pick a shift that fits, and keep track of
+                  credited hours.</span
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="grants"
+                data-alt="Art grant voting with two projects, their funding requests and vote fields."
+              >
+                Art grants<span
+                  >Give participants a say in which art projects get
+                  funded.</span
+                ></button
+              ><button
                 aria-pressed="false"
                 data-name="mobile"
                 data-alt="Lantern Lake arrival and camping information on a phone."
@@ -145,19 +151,44 @@
                 Mobile view<span
                   >Pull up the gate time and meeting point on a phone, without
                   installing an app.</span
-                >
-              </button>
-              <button
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="admin"
+                data-alt="Admin dashboard with revenue, tickets sold and a daily sales chart."
+              >
+                Admin dashboard<span
+                  >Follow sales and manage events, orders, refunds, and people.
+                  Staff roles limit who sees what.</span
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="calendar"
+                data-alt="September 2027 shift calendar with two shifts on Friday 17."
+              >
+                Shift calendar<span
+                  >Plan every team’s shifts and spot the ones that still need
+                  volunteers.</span
+                ></button
+              ><button
+                aria-pressed="false"
+                data-name="gate"
+                data-alt="Gate check-in page with a participant’s details, valid ticket notice and wristband field."
+              >
+                Gate check-in<span
+                  >Scan a ticket, confirm the waiver, and record a
+                  wristband.</span
+                ></button
+              ><button
                 aria-pressed="false"
                 data-name="login"
                 data-alt="Sign-in form with empty email and password fields."
               >
                 Sign in<span
-                  >Use a test token to explore the portal as a particular
-                  participant.</span
-                >
-              </button>
-              <button
+                  >Create an account, sign in, or reset a forgotten password by
+                  email.</span
+                ></button
+              ><button
                 aria-pressed="false"
                 data-name="privacy"
                 data-alt="Full sample privacy policy for Lantern Lake Arts Collective."
@@ -165,9 +196,8 @@
                 Privacy policy<span
                   >Participants can read the event’s policy before signing
                   in.</span
-                >
-              </button>
-              <button
+                ></button
+              ><button
                 aria-pressed="false"
                 data-name="terms"
                 data-alt="Full sample terms of service for the demo burn."
@@ -198,7 +228,7 @@
                   ><img
                     id="shot"
                     src="screens/dashboard.png"
-                    alt="Lantern Lake dashboard with two notices, check-in instructions and a Friday schedule."
+                    alt="Lantern Lake dashboard with check-in instructions, a Friday schedule and notices about a reservation and a transfer."
                 /></a>
               </div>
               <figcaption>
@@ -208,13 +238,17 @@
           </div>
           <noscript
             ><p>
-              <a href="screens/profile.png">Profile</a> ·
-              <a href="screens/volunteer.png">Volunteer</a> ·
-              <a href="screens/tickets.png">Tickets</a> ·
-              <a href="screens/mobile.png">Mobile</a> ·
+              <a href="screens/tickets.png">Ticket sales</a> ·
+              <a href="screens/profile.png">My profile</a> ·
+              <a href="screens/volunteer.png">Volunteering</a> ·
+              <a href="screens/grants.png">Art grants</a> ·
+              <a href="screens/mobile.png">Mobile view</a> ·
+              <a href="screens/admin.png">Admin dashboard</a> ·
+              <a href="screens/calendar.png">Shift calendar</a> ·
+              <a href="screens/gate.png">Gate check-in</a> ·
               <a href="screens/login.png">Sign in</a> ·
-              <a href="screens/privacy.png">Privacy</a> ·
-              <a href="screens/terms.png">Terms</a>
+              <a href="screens/privacy.png">Privacy policy</a> ·
+              <a href="screens/terms.png">Terms of service</a>
             </p></noscript
           >
         </div>
@@ -226,7 +260,7 @@
           </p>
           <h2>Run it your way.</h2>
           <p class="lead">
-            One TypeScript app, two tested local runtimes. Choose where your
+            One TypeScript app and one SQLite-based schema. Choose where your
             event data lives.
           </p>
         </div>
@@ -238,8 +272,14 @@
           </p>
           <h3>CNCF Spin</h3>
           <p>
-            Build the same portal as a WebAssembly component and connect it to a
-            Spin SQLite database.
+            Build the same portal as a WebAssembly component. Use the built-in
+            SQLite file on one server, or share a libSQL database between
+            several.
+          </p>
+          <h3>Cloud Run and AWS Lambda</h3>
+          <p>
+            Experimental container targets, backed by a hosted or self-hosted
+            libSQL database.
           </p>
         </div>
       </section>
@@ -252,14 +292,19 @@
             <h2>Try Potion Lite.</h2>
             <p>
               Explore Lantern Lake, a fictional burn with sample tickets,
-              reservations, and volunteer shifts.
+              reservations, volunteer shifts, and art projects.
             </p>
             <p>
-              From <a id="source">a local copy of Potion Lite</a> with proto
-              installed, run these commands. Then open
+              From
+              <a id="source" href="https://github.com/CatalystEvents/potionlite"
+                >a local copy of Potion Lite</a
+              >
+              with proto installed, run these commands. Then open
               <code>localhost:8787</code> and sign in as
               <code>jordan@example.org</code> using the local token as your
-              password.
+              password. For the admin and gate panels, sign in as
+              <code>admin@example.org</code> with the same token ending in
+              <code>2</code>.
             </p>
           </div>
           <div class="commands">
@@ -300,8 +345,8 @@ bun demo</pre>
           <details>
             <summary>Can I use it for a live event?</summary>
             <p>
-              It has participant accounts, staff roles, and gate check-in, but it
-              has not run a live event yet. Rehearse sales and check-in with
+              It has participant accounts, staff roles, and gate check-in, but
+              it has not run a live event yet. Rehearse sales and check-in with
               fictional data first.
             </p>
           </details>
