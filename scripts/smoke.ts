@@ -15,7 +15,7 @@ if (res.status !== 302 || !cookie)
   );
 for (const [route, expected] of [
   ["/", "You have reserved tickets"],
-  ["/purchase", "Volunteer pass"],
+  ["/purchase", "Your Reserved Tickets"],
   ["/privacy-policy", "Privacy Policy"],
   ["/terms-of-service", "Terms Of Service"],
 ]) {

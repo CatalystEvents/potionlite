@@ -11,7 +11,13 @@
     "seed": "bunx --bun wrangler d1 migrations apply DB --local && bunx --bun wrangler d1 execute DB --local --file=test/demo.sql",
     "build:spin": "bun run styles && bun scripts/spin.ts",
     "moon": "MOON_TOOLCHAIN_FORCE_GLOBALS=true bun node_modules/@moonrepo/cli/moon.js",
-    "build:http": "bun run styles && bun build src/http.ts --target=bun --loader .php:text --loader .css:text --outfile=dist/http.js"
+    "build:http": "bun run styles && bun build src/http.ts --target=bun --loader .php:text --loader .css:text --outfile=dist/http.js",
+    "demo": "bun moon run potion:showcase",
+    "site": "bun moon run potion:pages-dev",
+    "pages": "bun moon run potion:pages",
+    "smoke": "bun moon run potion:smoke",
+    "spin": "bun moon run potion:spin",
+    "verify": "bun moon run potion:check potion:test potion:build potion:http"
   },
   "devDependencies": {
     "@bytecodealliance/preview2-shim": "0.32.4",

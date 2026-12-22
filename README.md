@@ -8,8 +8,8 @@ Install Bun 1.3.10 or compatible. The repository pins moonrepo through Bun. Wran
 
 ```sh
 bun install --frozen-lockfile
-bun run moon run potion:seed
-bun run moon run potion:dev
+bun seed
+bun dev
 ```
 
 Visit http://localhost:8787 and sign in with this local fixture token.
@@ -18,21 +18,21 @@ Visit http://localhost:8787 and sign in with this local fixture token.
 0000000000000000000000000000000000000000000000000000000000000001
 ```
 
-Use the exact configured origin. Signing out revokes the token. Rerun the seed task to recreate it. Never load the demo into a shared or production database. In a second terminal, run `bun run moon run potion:smoke` to check login, dashboard, ticket listing and both legal pages.
+Use the exact configured origin. Signing out revokes the token. Rerun the seed task to recreate it. Never load the demo into a shared or production database. In a second terminal, run `bun smoke` to check login, dashboard, ticket listing and both legal pages.
 
 ```sh
-bun run moon run potion:check potion:test potion:build potion:http
+bun verify
 bun audit
 ```
 
-The Worker build runs a Wrangler dry run. The test task compiles Tailwind before running Bun's SQLite-backed tests. Rebuild styles with `bun run styles` after changing classes during development.
+The Worker build runs a Wrangler dry run. The test task compiles Tailwind before running Bun's SQLite-backed tests. Rebuild styles with `bun styles` after changing classes during development.
 
 ## Spin
 
 With Spin 3.6.2 installed, build the WASI HTTP component and start with a fresh local SQLite database.
 
 ```sh
-bun run moon run potion:spin
+bun spin
 spin up --sqlite @migrations/0001_attendee.sql --sqlite @test/demo.sql
 ```
 
@@ -66,7 +66,7 @@ Replace 42 with an authorized test user's ID. The issuer writes the private toke
 
 ## Deployment targets
 
-**Cloudflare Workers** uses a native D1 binding. Create a D1 database, set its actual ID in wrangler.jsonc, configure ORG_NAME, MAIL_FROM, APP_URL (the exact public HTTPS origin) and DEFAULT_EVENT_ID. Run `bunx wrangler d1 migrations apply DB --remote` against the intended database. Load only reviewed data. Run `bun run styles && bunx wrangler deploy` when ready for a private test. Restrict access until production identity and authorization are in place.
+**Cloudflare Workers** uses a native D1 binding. Create a D1 database, set its actual ID in wrangler.jsonc, configure ORG_NAME, MAIL_FROM, APP_URL (the exact public HTTPS origin) and DEFAULT_EVENT_ID. Run `bunx wrangler d1 migrations apply DB --remote` against the intended database. Load only reviewed data. Run `bun styles && bunx wrangler deploy` when ready for a private test. Restrict access until production identity and authorization are in place.
 
 **Cloud Run and Lambda** have experimental Dockerfile targets named cloudrun and lambda. Each runs the same handler on Bun, with AWS Lambda Web Adapter in the Lambda image. Build with `docker build --target cloudrun .` or `docker build --target lambda .`. Supply the same four app variables plus CF_ACCOUNT_ID, D1_DATABASE_ID and a secret D1_API_TOKEN with query and session deletion access. These targets depend on the D1 HTTP API and incur a remote round trip per query. The HTTP bundle has been built locally. The images and live D1 API still need integration testing.
 
@@ -79,9 +79,9 @@ Replace 42 with an authorized test user's ID. The issuer writes the private toke
 
 ## Festival showcase and GitHub Pages
 
-Run `bun run moon run potion:showcase` in place of the regular dev task. It seeds an isolated local D1 store under `.wrangler/showcase` and serves the app at http://localhost:8787. Use the fixture token above. Restart the task to restore the session after signing out. The fictional Lantern Lake Festival includes arrival information, a reserved crew pass, a pending transfer, an active cart, and a sold-out ticket tier. The dates in this fixture are fixed around September 2027.
+Run `bun demo` in place of the regular dev task. It seeds an isolated local D1 store under `.wrangler/showcase` and serves the app at http://localhost:8787. Use the fixture token above. Restart the task to restore the session after signing out. The fictional Lantern Lake Festival includes arrival information, a reserved crew pass, a pending transfer, an active cart, and a sold-out ticket tier. The dates in this fixture are fixed around September 2027.
 
-Run `bun run moon run potion:pages-dev` in another terminal and visit http://localhost:4173/potionlite/. The local server exposes only the contents of `docs/` under a project path. The marketing site does not call the app or require D1. HTML, JavaScript, licensed fonts, the illustration, and six screenshots are bundled locally. Edit `views/site.css` and run `bun run moon run potion:pages` to regenerate `docs/site.css` after changing styles or Tailwind classes.
+Run `bun site` in another terminal and visit http://localhost:4173/potionlite/. The local server exposes only the contents of `docs/` under a project path. The marketing site does not call the app or require D1. HTML, JavaScript, licensed fonts, the illustration, and six screenshots are bundled locally. Edit `views/site.css` and run `bun pages` to regenerate `docs/site.css` after changing styles or Tailwind classes.
 
 To publish, include the entire `docs/` directory in the GitHub repository. In **Settings → Pages**, choose **Deploy from a branch**, select **main** and **/docs**, and save. Only the static tour belongs on Pages. The Worker and SQLite data stay separate. On a standard GitHub project URL, the setup section links to its hosting repository automatically.
 
