@@ -2,7 +2,12 @@ export type Query = <T>(
   sql: string,
   ...args: (string | number)[]
 ) => Promise<T[]>;
-type Attendee = { user_id: number; event_id: number; pending: number };
+export type Attendee = {
+  email: string;
+  user_id: number;
+  event_id: number;
+  pending: number;
+};
 export async function attendee(
   query: Query,
   hash: string,
@@ -11,7 +16,7 @@ export async function attendee(
 ) {
   return (
     await query<Attendee>(
-      `SELECT s.user_id,coalesce(s.active_event_id,cast(? as integer)) event_id,
+      `SELECT u.email,s.user_id,coalesce(s.active_event_id,cast(? as integer)) event_id,
  EXISTS(SELECT 1 FROM ticket_transfers WHERE completed=0 AND (recipient_user_id=u.id OR recipient_email=u.email)) pending
  FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.deleted_at IS NULL AND token_hash=? AND expires_at>?`,
       defaultId,
@@ -21,7 +26,7 @@ export async function attendee(
   )[0];
 }
 
-type EventInfo = {
+export type EventInfo = {
   name: string;
   location: string | null;
   start_date: string;

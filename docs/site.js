@@ -23,7 +23,10 @@ function select(index) {
       (list.clientWidth - choice.offsetWidth) / 2;
   }
   byId("caption").textContent = choice.firstChild.textContent;
-  byId("count").textContent = String(current + 1).padStart(2, "0") + " / 06";
+  byId("count").textContent =
+    String(current + 1).padStart(2, "0") +
+    " / " +
+    String(choices.length).padStart(2, "0");
 }
 choices.forEach((choice, index) => (choice.onclick = () => select(index)));
 byId("prev").onclick = () => select(current - 1);

@@ -26,7 +26,7 @@ tasks:
     options:
       cache: false
   showcase:
-    command: "sh scripts/showcase.sh"
+    command: "bun scripts/local.ts demo"
     options:
       cache: false
       persistent: true

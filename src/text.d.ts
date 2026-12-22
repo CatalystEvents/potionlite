@@ -1,8 +1,4 @@
-declare module "*.blade.php" {
-  const source: string;
-  export default source;
-}
-declare module "*.css" {
+declare module "*?raw" {
   const source: string;
   export default source;
 }

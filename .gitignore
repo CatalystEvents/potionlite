@@ -1,5 +1,4 @@
 node_modules/
-.wrangler/
 .spin/
 dist/
 .dev.vars*
@@ -8,3 +7,4 @@ dist/
 *.wasm
 *.builddata
 .moon/cache/
+.cloudflare/

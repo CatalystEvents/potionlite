@@ -31,8 +31,8 @@ function get(path: string, signed = true) {
     now,
   );
 }
-function post(path: string, origin = config.APP_URL) {
-  const body = "token=" + token;
+function post(path: string, origin = config.APP_URL, extra = "") {
+  const body = "token=" + token + extra;
   return handle(
     new Request(config.APP_URL + path, {
       method: "POST",
@@ -167,4 +167,44 @@ test("snapshot conversion rejects missing tables, drops credentials and locks sa
 test("a deleted user cannot reuse an otherwise valid token", async () => {
   db.exec("UPDATE users SET deleted_at='2027-01-01'");
   expect((await get("/")).headers.get("location")).toBe("/login");
+});
+
+test("sign-in form checks the supplied account and honors Remember me", async () => {
+  expect(
+    (await post("/login", config.APP_URL, "&email=other@example.org")).status,
+  ).toBe(401);
+  const signed = await post(
+    "/login",
+    config.APP_URL,
+    "&email=Demo@example.org&remember=on",
+  );
+  expect(signed.headers.get("set-cookie")).toContain("Max-Age=604800");
+  expect((await post("/login")).headers.get("set-cookie")).not.toContain(
+    "Max-Age",
+  );
+});
+const profileSchema = await Bun.file("migrations/0002_profile.sql").text();
+const showcase = await Bun.file("test/showcase.sql").text();
+test("the showcase profile reads only the current attendee's data", async () => {
+  db.exec(profileSchema + "DELETE FROM sessions;" + showcase);
+  for (const [path, expected] of [
+    ["/profile", "Weekend pass (#108)"],
+    ["/profile/account", "jordan@example.org"],
+    ["/profile/waivers", "Lantern Lake participation waiver"],
+    ["/profile/orders", "$145.00"],
+    ["/profile/shifts", "Lantern workshop"],
+    ["/profile/transfers", "Pending"],
+    ["/volunteer", "Welcome crew"],
+  ]) {
+    expect((await get(path, false)).status).toBe(302);
+    const result = await get(path);
+    expect(result.status).toBe(200);
+    expect(await result.text()).toContain(expected);
+  }
+  expect(await (await get("/profile/shifts")).text()).not.toContain(
+    "Welcome crew",
+  );
+  expect(await (await get("/profile")).text()).not.toContain("(#34)");
+  db.exec("INSERT INTO ticket_transfer_items VALUES(41,'purchasedTicket',108)");
+  expect(await (await get("/profile")).text()).not.toContain("(#108)");
 });

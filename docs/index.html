@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Potion Lite — An open-source festival portal</title>
+    <title>Potion Lite — An open-source participant portal for burns</title>
     <meta
       name="description"
-      content="Give festival attendees a place to check arrival details, ticket availability, reservations and transfer notices. Explore the open-source Potion Lite preview."
+      content="Give participants a place to check arrival details, ticket availability, reservations and transfer notices. Explore the open-source Potion Lite preview."
     />
     <link rel="icon" href="mark.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="site.css" />
@@ -52,12 +52,12 @@
       <section class="hero wrap">
         <div class="intro">
           <p class="eyebrow">
-            <svg><use href="#star" /></svg> Open-source attendee portal
+            <svg><use href="#star" /></svg> Open-source participant portal
           </p>
-          <h1>Your festival,<br /><em>in one place.</em></h1>
+          <h1>Your burn,<br /><em>in one place.</em></h1>
           <p class="lead">
-            Help attendees plan their weekend with arrival details, ticket
-            availability, and personal reservation updates.
+            Give participants one place to check their tickets, find their
+            volunteer shifts, and see when the gate opens.
           </p>
           <div class="flex items-center flex-wrap gap-x-8 gap-y-5">
             <a class="button" href="#tour"
@@ -87,7 +87,7 @@
               <h2>Inside Potion Lite</h2>
             </div>
             <div class="arrows flex items-center gap-3">
-              <span id="count" aria-hidden="true">01 / 06</span
+              <span id="count" aria-hidden="true">01 / 08</span
               ><button aria-label="Previous screenshot" id="prev">
                 <svg class="rotate-180"><use href="#arrow" /></svg></button
               ><button aria-label="Next screenshot" id="next">
@@ -100,11 +100,31 @@
               <button
                 aria-pressed="true"
                 data-name="dashboard"
-                data-alt="Festival dashboard with two notices, check-in instructions and a Friday schedule."
+                data-alt="Lantern Lake dashboard with two notices, check-in instructions and a Friday schedule."
               >
                 Event dashboard<span
                   >See arrival instructions, opening times, and personal
                   reminders before heading out.</span
+                >
+              </button>
+              <button
+                aria-pressed="false"
+                data-name="profile"
+                data-alt="My Tickets showing a purchased pass and a reservation."
+              >
+                My profile<span
+                  >Review your tickets, orders, volunteer shifts, and signed
+                  waivers.</span
+                >
+              </button>
+              <button
+                aria-pressed="false"
+                data-name="volunteer"
+                data-alt="Volunteer shift schedule with teams and local start times."
+              >
+                Volunteering<span
+                  >Check when each crew is on duty, with times shown in your
+                  local time zone.</span
                 >
               </button>
               <button
@@ -130,11 +150,11 @@
               <button
                 aria-pressed="false"
                 data-name="login"
-                data-alt="Sign-in form with a blank access token field."
+                data-alt="Sign-in form with empty email and password fields."
               >
                 Sign in<span
                   >Use a test token to explore the portal as a particular
-                  attendee.</span
+                  participant.</span
                 >
               </button>
               <button
@@ -143,14 +163,14 @@
                 data-alt="Full sample privacy policy for Lantern Lake Arts Collective."
               >
                 Privacy policy<span
-                  >Attendees can read the event’s policy before signing
+                  >Participants can read the event’s policy before signing
                   in.</span
                 >
               </button>
               <button
                 aria-pressed="false"
                 data-name="terms"
-                data-alt="Full sample terms of service for the demo festival."
+                data-alt="Full sample terms of service for the demo burn."
               >
                 Terms of service<span
                   >Keep the organizer’s terms accessible from every
@@ -178,16 +198,18 @@
                   ><img
                     id="shot"
                     src="screens/dashboard.png"
-                    alt="Festival dashboard with two notices, check-in instructions and a Friday schedule."
+                    alt="Lantern Lake dashboard with two notices, check-in instructions and a Friday schedule."
                 /></a>
               </div>
               <figcaption>
-                Lantern Lake Festival <span>·</span> Fictional demo event
+                Lantern Lake <span>·</span> Fictional burn
               </figcaption>
             </figure>
           </div>
           <noscript
             ><p>
+              <a href="screens/profile.png">Profile</a> ·
+              <a href="screens/volunteer.png">Volunteer</a> ·
               <a href="screens/tickets.png">Tickets</a> ·
               <a href="screens/mobile.png">Mobile</a> ·
               <a href="screens/login.png">Sign in</a> ·
@@ -227,11 +249,17 @@
             <p class="eyebrow">
               <svg><use href="#star" /></svg>Get started
             </p>
-            <h2>Try Lantern Lake.</h2>
+            <h2>Try Potion Lite.</h2>
             <p>
-              From <a id="source">a local copy of Potion Lite</a> with Bun and
-              Node.js installed, run these commands. Then open
-              <code>localhost:8787</code> and sign in with the demo token.
+              Explore Lantern Lake, a fictional burn with sample tickets,
+              reservations, and volunteer shifts.
+            </p>
+            <p>
+              From <a id="source">a local copy of Potion Lite</a> with proto
+              installed, run these commands. Then open
+              <code>localhost:8787</code> and sign in as
+              <code>jordan@example.org</code> using the local token as your
+              password.
             </p>
           </div>
           <div class="commands">
@@ -240,6 +268,7 @@
               ><button data-copy="run">Copy commands</button>
             </div>
             <pre id="run">
+proto install
 bun install --frozen-lockfile
 bun demo</pre>
             <div class="flex justify-between items-center">
@@ -279,7 +308,7 @@ bun demo</pre>
           <details>
             <summary>How does it relate to Potion?</summary>
             <p>
-              Potion Lite is an open-source port of attendee features from
+              Potion Lite is an open-source port of participant features from
               <a href="https://github.com/CatalystEvents/Potion"
                 >CatalystEvents/Potion</a
               >. It runs without PHP and is available under the

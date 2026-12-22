@@ -1,0 +1,14 @@
+const reveal = document.getElementById("reveal");
+reveal?.addEventListener("click", () => {
+  const input = document.getElementById("token");
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  reveal.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  reveal.setAttribute("aria-pressed", String(show));
+});
+document.querySelectorAll("time[datetime]").forEach((time) => {
+  const date = new Date(time.dateTime);
+  if (!Number.isNaN(date.getTime())) {
+    time.textContent = date.toLocaleString("en-US", {month:"long",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short"});
+  }
+});

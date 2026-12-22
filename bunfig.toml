@@ -1,3 +1,4 @@
 [loader]
-".php" = "text"
+".html" = "text"
 ".css" = "text"
+".svg" = "text"

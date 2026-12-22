@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --frozen-lockfile
 COPY src src
+COPY scripts scripts
 COPY views views
 RUN bun run build:http
 

@@ -287,10 +287,10 @@ details[open] summary:after {
 }
 #open {
   display: block;
-  aspect-ratio: 1.14;
+  aspect-ratio: 1.6;
   overflow: auto;
   cursor: zoom-in;
-  background: #fafaf9;
+  background: #09090b;
 }
 #shot {
   width: 100%;
