@@ -30,9 +30,33 @@ for (const [route, expected] of [
     !page.ok ||
     !body.includes(expected) ||
     !body.includes("tailwindcss") ||
+    /["_]undefined\b/.test(body) ||
     body.includes("{{ config")
   )
     throw Error("Failed " + route + " " + page.status);
   console.log("OK", base + route);
 }
+// Hold a ticket, then release it unless the fixture started with a cart.
+const post = (route: string, body: Record<string, string>) =>
+  fetch(base + route, {
+    method: "POST",
+    headers: { cookie, origin },
+    body: new URLSearchParams(body),
+    redirect: "manual",
+  });
+const text = async (route: string) =>
+  (await fetch(base + route, { headers: { cookie } })).text();
+const cart = async () =>
+  (await text("/cart")).match(/name="cart_id" value="(\d+)"/)?.[1];
+const ticket = (await text("/purchase")).match(/name="(ticket_\d+)"/)?.[1];
+if (!ticket) throw Error("No general sale tickets offered");
+if (!(await cart())) {
+  const held = await post("/purchase", { [ticket]: "1" });
+  const id = await cart();
+  if (held.headers.get("location") !== "/cart" || !id)
+    throw Error("Could not hold a ticket: " + held.status);
+  await post("/purchase/cancel", { cart_id: id });
+  if (await cart()) throw Error("Could not release the ticket");
+}
+console.log("OK", "ticket purchase");
 export {};

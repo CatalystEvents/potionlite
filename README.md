@@ -42,7 +42,40 @@ for f in migrations/*.sql test/demo.sql; do args+=(--sqlite "@$f"); done
 spin up "${args[@]}"
 ```
 
-Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Stripe and Resend. Set the variables in spin.toml through a Spin variable provider for other environments. Provision the default SQLite database separately on each host. Spin has no scheduled jobs here, so failed mail is retried on the next successful form submission and monthly tax reports are not sent.
+Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Stripe and Resend. Set the variables in spin.toml through a Spin variable provider for other environments. Only the Workers target has scheduled jobs. Elsewhere, failed mail is retried on the next successful form submission and monthly tax reports are not sent.
+
+The built-in SQLite file suits a single server with a persistent local disk and backups. Each additional server would get its own separate file and could oversell tickets, so use a shared [libSQL](#libsql) database for more than one. Create it, then pass a runtime configuration file kept outside the repository.
+
+```toml
+[sqlite_database.default]
+type = "libsql"
+url = "https://your-database.example.com"
+token = "your token"
+```
+
+```sh
+spin up --runtime-config-file /private/path/libsql.toml
+```
+
+## libSQL
+
+Spin can share a libSQL database between servers, and Cloud Run and Lambda require one. Use a hosted libSQL database from Turso, or run [libsql-server](https://github.com/tursodatabase/libsql/tree/main/libsql-server) v0.24.33 with token authentication, behind TLS. Keep it in the same region as the app, since each query is a round trip.
+
+```sh
+export LIBSQL_URL=https://your-database.example.com
+read -rs LIBSQL_TOKEN && export LIBSQL_TOKEN
+bun scripts/migrate.ts
+```
+
+To host it yourself, pin the tested image instead of using `latest`. GitHub’s releases page stops at v0.24.32. Newer versions are published only as images.
+
+```text
+ghcr.io/tursodatabase/libsql-server:v0.24.33@sha256:f8ca0134cdded747793888e48591aece07647d9d598d3ac229aabfa93159ca88
+```
+
+Give the server an Ed25519 public key with `--auth-jwt-key-file`, and use a JWT signed with the matching private key as `LIBSQL_TOKEN`. Without a key, anyone who can reach the server can read and change the database.
+
+Run it again after upgrading to apply new migrations. SQL files given as arguments are loaded afterwards, such as the output of `scripts/user.ts`. Migrations are written for SQLite, D1 and libSQL. The libSQL server’s parser is stricter than SQLite’s, so test new SQL against it.
 
 ## What works
 
@@ -102,7 +135,7 @@ Replace 42 with an authorized test user's ID. The issuer writes the private toke
 
 For an authorized release, apply pending migrations with `bunx cf d1 migrations apply "$DB_ID"` before `bunx cf deploy --prebuilt`. For an existing database created from SQL without a migration ledger, reconcile applied migrations before running that command. Only use reviewed data and separately issued access tokens. Keep production data out of the preview.
 
-**Cloud Run and Lambda** have experimental Dockerfile targets named cloudrun and lambda. Each runs the same handler on Bun, with AWS Lambda Web Adapter in the Lambda image. Build with `docker build --target cloudrun .` or `docker build --target lambda .`. Supply `ORG_NAME`, `MAIL_FROM`, `APP_URL`, `DEFAULT_EVENT_ID` and any optional settings, plus CF_ACCOUNT_ID, D1_DATABASE_ID and a secret D1_API_TOKEN with D1 read and write access. These targets depend on the D1 HTTP API and incur a remote round trip per query. The HTTP bundle has been built locally. The images and live D1 API still need integration testing.
+**Cloud Run and Lambda** have experimental Dockerfile targets named cloudrun and lambda. Each runs the same handler on Bun, with AWS Lambda Web Adapter in the Lambda image. Build with `docker build --target cloudrun .` or `docker build --target lambda .`. Supply `ORG_NAME`, `MAIL_FROM`, `APP_URL`, `DEFAULT_EVENT_ID` and any optional settings, plus `LIBSQL_URL` and a secret `LIBSQL_TOKEN` for a [libSQL](#libsql) database. The HTTP bundle has been tested with a local libSQL server. The container images still need integration testing.
 
 ## Before a live event
 

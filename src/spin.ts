@@ -29,16 +29,15 @@ addEventListener("fetch", (event) => {
         APP_KEY: optional("app_key"),
       },
       async <T>(sql: string, ...args: (string | number)[]) =>
-        db
-          .execute(sql, args)
-          .rows.map((row) =>
-            Object.fromEntries(
-              Object.entries(row).map(([k, v]) => [
-                k,
-                typeof v === "bigint" ? Number(v) : v,
-              ]),
-            ),
-          ) as T[],
+        db.execute(sql, args).rows.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([k, v]) => [
+              k,
+              // The SDK reports SQL NULL as undefined.
+              typeof v === "bigint" ? Number(v) : (v ?? null),
+            ]),
+          ),
+        ) as T[],
     ),
   );
 });

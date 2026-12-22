@@ -22,9 +22,8 @@ CREATE VIEW profile_tickets AS
 
 -- Older imports have no sender. Infer one only for pending transfers with a single owner.
 UPDATE ticket_transfers SET sender_user_id=(
- SELECT min(p.user_id) FROM ticket_transfer_items i JOIN profile_tickets p
+ SELECT CASE WHEN count(DISTINCT p.user_id)=1 THEN min(p.user_id) END FROM ticket_transfer_items i JOIN profile_tickets p
  ON p.kind=i.ticket_type AND p.id=i.ticket_id WHERE i.ticket_transfer_id=ticket_transfers.id
- HAVING count(DISTINCT p.user_id)=1
 ) WHERE completed=0 AND sender_user_id IS NULL;
 
 -- Keep each operation a single SQLite statement, including the associated item writes.

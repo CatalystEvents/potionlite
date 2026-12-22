@@ -1,6 +1,6 @@
 // Shared HTTP adapter for Cloud Run and Lambda Web Adapter. Keep state outside containers.
 import { handle } from "./app";
-import type { Query } from "./db";
+import { libsql } from "./libsql";
 function required(name: string) {
   const value = Bun.env[name];
   if (!value) throw Error("Missing " + name);
@@ -20,31 +20,7 @@ const config = {
   RESEND_API_KEY: Bun.env.RESEND_API_KEY,
   APP_KEY: Bun.env.APP_KEY,
 };
-const endpoint =
-  "https://api.cloudflare.com/client/v4/accounts/" +
-  encodeURIComponent(required("CF_ACCOUNT_ID")) +
-  "/d1/database/" +
-  encodeURIComponent(required("D1_DATABASE_ID")) +
-  "/query";
-const token = required("D1_API_TOKEN");
-const query: Query = async <T>(sql: string, ...params: (string | number)[]) => {
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + token,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ sql, params }),
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw Error("D1 request failed");
-  const data = (await res.json()) as {
-    success: boolean;
-    result: { success: boolean; results: T[] }[];
-  };
-  if (!data.success || !data.result[0]?.success) throw Error("D1 query failed");
-  return data.result[0].results;
-};
+const { query } = libsql(required("LIBSQL_URL"), Bun.env.LIBSQL_TOKEN);
 Bun.serve({
   port: Number(Bun.env.PORT ?? 8080),
   fetch: (req) => handle(req, config, query),
