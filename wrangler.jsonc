@@ -1,0 +1,25 @@
+{
+  "name": "potionlite",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "rules": [
+    {
+      "type": "Text",
+      "globs": ["**/*.blade.php", "**/theme.css"],
+      "fallthrough": true,
+    },
+  ],
+  "vars": {
+    "ORG_NAME": "Organization",
+    "MAIL_FROM": "contact@example.org",
+    "APP_URL": "http://localhost:8787",
+    "DEFAULT_EVENT_ID": "1",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "potionlite",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+}

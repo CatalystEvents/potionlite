@@ -1,0 +1,25 @@
+spin_manifest_version = 2
+[application]
+name = "potionlite"
+version = "0.1.0"
+
+[variables]
+org_name = { default = "Organization" }
+mail_from = { default = "contact@example.org" }
+app_url = { default = "http://localhost:3000" }
+default_event_id = { default = "1" }
+
+[[trigger.http]]
+route = "/..."
+component = "potion"
+
+[component.potion]
+source = "dist/potion.wasm"
+sqlite_databases = ["default"]
+[component.potion.variables]
+org_name = "{{ org_name }}"
+mail_from = "{{ mail_from }}"
+app_url = "{{ app_url }}"
+default_event_id = "{{ default_event_id }}"
+[component.potion.build]
+command = "bun run build:spin"

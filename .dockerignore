@@ -1,0 +1,6 @@
+*
+!src
+!views
+!package.json
+!bun.lock
+!bunfig.toml

@@ -1,0 +1,41 @@
+language: typescript
+tasks:
+  check:
+    command: "bun run check"
+  test:
+    command: "bun run test"
+  build:
+    command: "bun run build"
+  spin:
+    command: "spin build"
+    outputs: ["dist/potion.wasm"]
+  seed:
+    command: "bun run seed"
+    options:
+      cache: false
+  dev:
+    command: "bun run dev"
+    options:
+      cache: false
+      persistent: true
+  http:
+    command: "bun run build:http"
+    outputs: ["dist/http.js"]
+  smoke:
+    command: "bun scripts/smoke.ts"
+    options:
+      cache: false
+  showcase:
+    command: "sh scripts/showcase.sh"
+    options:
+      cache: false
+      persistent: true
+  pages:
+    command: "bunx --bun tailwindcss -i views/site.css -o docs/site.css --minify"
+    outputs: ["docs/site.css"]
+  pages-dev:
+    command: "bun --watch scripts/pages.ts"
+    deps: ["pages"]
+    options:
+      cache: false
+      persistent: true

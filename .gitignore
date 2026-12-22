@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.spin/
+dist/
+.dev.vars*
+.env*
+*.sqlite*
+*.wasm
+*.builddata
+.moon/cache/

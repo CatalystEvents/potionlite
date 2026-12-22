@@ -1,0 +1,24 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@source "./*.blade.php";
+@plugin "@tailwindcss/typography";
+@layer base {
+ body { @apply bg-stone-50 text-emerald-950 antialiased; }
+ header,main,footer { @apply mx-auto max-w-3xl px-6 py-7; }
+ header,footer,article { @apply flex items-center justify-between gap-4; }
+ header,article { @apply border-b border-stone-200; }
+ header a { @apply font-serif text-3xl font-bold no-underline; }
+ h1,h2,h3 { @apply font-serif font-semibold tracking-tight; }
+ h1 { @apply mb-5 text-4xl sm:text-5xl; }
+ h2 { @apply mt-8 text-2xl; }
+ h3 { @apply text-xl; }
+ a { @apply text-emerald-800 underline underline-offset-4; }
+ button,input,.action { @apply rounded-lg border border-emerald-800 px-4 py-2; }
+ input { @apply mt-2 mb-5 block w-full bg-white; }
+ button,.action { @apply inline-block cursor-pointer bg-emerald-800 text-white no-underline hover:bg-emerald-900; }
+ .action { @apply mt-6; }
+ article { @apply py-5; }
+ aside { @apply my-5 rounded-lg bg-emerald-100 p-4; }
+ main { @apply wrap-anywhere; }
+ footer,small { @apply text-sm; }
+}
