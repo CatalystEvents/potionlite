@@ -56,6 +56,7 @@ export const sections: [string, Item[]][] = [
     "Admin",
     [
       ["/admin/events", "Events", "calendar"],
+      ["/admin/ticketing", "Ticketing", "ticket"],
       ["/admin/users", "Users", "account"],
       ["/admin/bans", "Bans", "ban"],
       ["/admin/lockdown", "Lockdown", "lock"],

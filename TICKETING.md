@@ -1,9 +1,10 @@
 # Ticket service protocol
 
-Potion Lite owns every account, ticket, order and permission. It does not handle card payments yet.
-A separate ticket service (TicketBrew) shows the cart, Stripe checkout, transfer, refund and Stripe
+This is the protocol for the TicketBrew backend, one of [three](README.md#sell-tickets).
+Potion Lite owns every account, ticket, order and permission. A separate service (TicketBrew) shows the cart, Stripe checkout, transfer, refund and Stripe
 lookup screens, then sends the person back. The service is temporary and keeps no records of record,
-so it can be removed once payments move into Potion Lite.
+so it can be removed once you sell with Potion Lite Tickets.
+New sales and transfers go to it only while it is selected under Admin → Ticketing.
 
 ## Settings
 
@@ -12,8 +13,7 @@ so it can be removed once payments move into Potion Lite.
 | `TICKETBREW_URL`    | The service's origin, with no path.                                 |
 | `TICKETBREW_SECRET` | A random secret of at least 32 characters, shared with the service. |
 
-With either one missing, nothing is sold, the pages below do not exist and the API returns 404.
-Transfers then use Potion Lite's own form. On Spin, set the `ticketbrew_url` and `ticketbrew_secret`
+With either one missing, TicketBrew cannot be selected and the API returns 404. On Spin, set the `ticketbrew_url` and `ticketbrew_secret`
 variables; the URL also controls which host the component may call.
 
 ## Signing
@@ -54,11 +54,12 @@ person and event. Its owner must still be active and not banned.
 | `payments`     | `handoff` (administrator)                                                                            | The person's Stripe checkout session IDs           |
 
 `release`, `complete` and `refunded` also work after a visit expires, so that a late webhook or retry
-can finish. `complete` and `refunded` are safe to repeat. A cart with an open payment stays held until
+can finish. `complete` and `refunded` are safe to repeat. These three also keep working after another backend
+is selected. A cart with an open payment stays held until
 the service completes or releases it.
 
 Errors are `{"message": …}`: 401 bad signature, 403 not permitted, 404, 409 no longer possible,
-410 visit expired, 413, 422 invalid input, 423 transfers closed, 503 try again.
+410 visit expired, 413, 422 invalid input, 423 transfers closed or another backend selected, 503 try again.
 
 ## Trust
 

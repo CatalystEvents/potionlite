@@ -12,6 +12,7 @@ export type Context = {
     admin: number;
     gate: number;
     role?: string;
+    ticketing?: "off" | "simple" | "native" | "ticketbrew";
   };
   now: string;
   /** The event's IANA time zone. */

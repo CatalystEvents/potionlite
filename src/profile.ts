@@ -1,6 +1,6 @@
 import type { Context } from "./context";
 import type { Query } from "./db";
-import { escape as e, links, richText, ticketing, type Item } from "./views";
+import { escape as e, links, richText, type Item } from "./views";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import qrcode from "qrcode-generator";
@@ -138,11 +138,13 @@ async function tickets(c: Context, event: Event) {
       "image/svg+xml",
     );
   }
-  const selling = ticketing(c.config);
+  const mode = user.ticketing;
   function link(t: Ticket) {
+    // Simple Stripe sales do not include transfers.
+    if (mode === "simple") return "";
     const kind = t.kind === "purchasedTicket" ? "purchased" : "reserved";
     return t.can_send
-      ? `<a href="${selling ? "/tickets/transfer" : transfers}?${kind}=${t.id}">Transfer</a>`
+      ? `<a href="${mode === "ticketbrew" ? "/tickets/transfer" : transfers}?${kind}=${t.id}">Transfer</a>`
       : "";
   }
   const [{ open: onSale }] = await q<{ open: number }>(
@@ -168,7 +170,7 @@ async function tickets(c: Context, event: Event) {
     if (order)
       body = `<p class="alert" role="status">Thank you! Order #${bought} is complete and your tickets are below.</p><div class="prose prose-invert">${richText(order.content)}</div>${body}`;
   }
-  if (selling && onSale)
+  if (mode !== "off" && onSale)
     body += '<p><a class="button" href="/tickets/buy">Purchase Tickets</a></p>';
   body += table(
     "Your Purchased Tickets",
@@ -191,7 +193,7 @@ async function tickets(c: Context, event: Event) {
         label(t),
         when(t.expiration_date),
         money(t.price),
-        (selling && onSale
+        (mode !== "off" && mode !== "simple" && onSale
           ? `<a href="/tickets/buy?reserved=${t.id}">Purchase</a> `
           : "") + link(t),
       ]),
@@ -288,6 +290,8 @@ async function changeTransfer(c: Context) {
     return error(c, "Invalid transfer.");
   let changed;
   if (action === "send") {
+    if (user.ticketing === "simple")
+      return error(c, "Ticket transfers are not offered for this site.", 403);
     const items = ["purchased", "reserved"].flatMap((key) =>
       form.getAll(key).map((id) => ({ kind: key + "Ticket", id: Number(id) })),
     );
@@ -371,7 +375,9 @@ async function transferList(c: Context, event: Event) {
   if (open) {
     const options = await transferable(q, now, user.event_id, user.id);
     const params = new URL(c.req.url).searchParams;
-    if (options.length && ticketing(c.config))
+    if (user.ticketing === "simple")
+      body += "<p>Ticket transfers are not offered for this site.</p>";
+    else if (options.length && user.ticketing === "ticketbrew")
       body +=
         '<p><a class="button" href="/tickets/transfer">Start a new Ticket Transfer</a></p>';
     else if (options.length)

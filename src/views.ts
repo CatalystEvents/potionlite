@@ -6,6 +6,14 @@ import privacy from "../views/privacy-policy.html?raw";
 import terms from "../views/terms-of-service.html?raw";
 export type Config = {
   APP_KEY?: string;
+  /** Stripe for ticket sales. The admin panel can save a key instead. */
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  /** A local stand-in for Stripe, honored only on localhost. */
+  STRIPE_API_BASE?: string;
+  SALES_TAX_RATE?: string;
+  STRIPE_FEE_PERCENTAGE?: string;
+  STRIPE_FEE_FLAT?: string;
   /** The ticket service which takes payments, and the secret shared with it. */
   TICKETBREW_URL?: string;
   TICKETBREW_SECRET?: string;
@@ -166,7 +174,7 @@ export function panel(
     ["/", "Dashboard", "home"],
     ["/profile", "My Profile", "profile"],
   ];
-  if (ticketing(config) && event.active)
+  if (user.ticketing !== "off" && event.active)
     items.push(["/tickets/buy", "Purchase Tickets", "ticket"]);
   items.push(["/volunteer", "Volunteer", "calendar"]);
   if (event.voting_enabled)

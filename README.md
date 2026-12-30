@@ -1,6 +1,6 @@
 # Potion Lite
 
-A TypeScript port of [CatalystEvents/Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), covering its participant, admin and gate panels. The upstream route provider leaves the v1 API disabled, so the API is not ported. Potion Lite keeps every ticket and order. It does not take card payments itself yet: a separate, temporary [ticket service](TICKETING.md) handles checkout and refunds.
+A TypeScript port of [CatalystEvents/Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), covering its participant, admin and gate panels. The upstream route provider leaves the v1 API disabled, so the API is not ported. Potion Lite keeps every ticket and order. It can sell tickets [three ways](#sell-tickets), or not at all.
 
 ## Run locally
 
@@ -42,7 +42,7 @@ for f in migrations/*.sql test/demo.sql; do args+=(--sqlite "@$f"); done
 spin up "${args[@]}"
 ```
 
-Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Resend and the ticket service named in `ticketbrew_url`. Set the variables in spin.toml through a Spin variable provider for other environments. Only the Workers target has scheduled jobs. Elsewhere, failed mail is retried on the next successful form submission and monthly tax reports are not sent.
+Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Stripe, Resend and the ticket service named in `ticketbrew_url`. Set the variables in spin.toml through a Spin variable provider for other environments. Only the Workers target has scheduled jobs. Elsewhere, failed mail is retried on the next successful form submission and monthly tax reports are not sent.
 
 The built-in SQLite file suits a single server with a persistent local disk and backups. Each additional server would get its own separate file and could oversell tickets, so use a shared [libSQL](#libsql) database for more than one. Create it, then pass a runtime configuration file kept outside the repository.
 
@@ -97,17 +97,33 @@ bun scripts/user.ts you@example.org --name "Legal Name" --admin --gate > /privat
 
 Apply the SQL to the target database, sign in, and change the password. Use `--role box-office,accountant` instead of `--admin` for limited access. Rerunning replaces the account’s admin, gate and role settings with the flags you pass.
 
+## Sell tickets
+
+Sales are off until an administrator picks a backend under **Admin → Ticketing**.
+
+| Backend             | Use it for                                                                                                      |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Simple Stripe       | Ticket types with a price and quantity, paid on Stripe's page. Refunds are made in the Stripe dashboard.        |
+| Potion Lite Tickets | Everything: carts, reservations, add-ons, transfers, tax and processing fees, and refunds from the admin panel. |
+| TicketBrew          | Everything, with payment, transfer and refund screens on a separate [TicketBrew service](TICKETING.md).         |
+
+Simple Stripe has no reservations, add-ons, transfers, tax or fees. All backends share one inventory and keep their tickets and orders here. Switching does not move existing orders, and each refund goes back the way the order was paid.
+
+**Connect Stripe** (for the first two). Set `APP_KEY` once, to a long random value, when you install. An administrator then pastes a Stripe key on the Ticketing page. Potion Lite creates the webhook and stores the key and signing secret encrypted with `APP_KEY`. A restricted key needs write access to Checkout Sessions, Webhook Endpoints and Refunds, and read access to PaymentIntents and Charges. Stripe can only reach a public HTTPS address. You can instead set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` on the server, which take precedence; the webhook is then `/stripe/webhook` with the events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired` and `charge.refunded`.
+
+`SALES_TAX_RATE`, `STRIPE_FEE_PERCENTAGE` and `STRIPE_FEE_FLAT` (cents) set the charges added by Potion Lite Tickets. All prices are in US dollars. A full refund made in Stripe voids every ticket in that order, including any that were transferred.
+
 ## Optional services
 
 Each service stays off until its settings are present. On Cloudflare, store keys with `bunx cf workers secrets`. On other hosts, use environment or Spin variables of the same name.
 
-| Setting               | Purpose                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------- |
-| `RESEND_API_KEY`      | Email, including registration and password recovery. `MAIL_FROM` must be a verified sender. |
-| `APP_KEY`             | Accepts QR codes issued by an existing Potion installation.                                 |
-| `TICKETBREW_URL`      | Origin of the [ticket service](TICKETING.md) for sales, refunds and hosted transfers.       |
-| `TICKETBREW_SECRET`   | Secret of at least 32 characters shared with that service. Required with the URL.           |
-| `GATE_ADMIN_PASSWORD` | Lets gate staff who are not administrators create a free ticket.                            |
+| Setting               | Purpose                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------ |
+| `RESEND_API_KEY`      | Email, including registration and password recovery. `MAIL_FROM` must be a verified sender.            |
+| `APP_KEY`             | Encrypts a Stripe key saved in the admin panel. Accepts QR codes from an existing Potion installation. |
+| `TICKETBREW_URL`      | Origin of the [ticket service](TICKETING.md) for the TicketBrew backend.                               |
+| `TICKETBREW_SECRET`   | Secret of at least 32 characters shared with that service. Required with the URL.                      |
+| `GATE_ADMIN_PASSWORD` | Lets gate staff who are not administrators create a free ticket.                                       |
 
 `TICKETBREW_URL` on Cloudflare is read from the environment when building. Store the secret with `bunx cf workers secrets`.
 
@@ -143,7 +159,7 @@ For an authorized release, apply pending migrations with `bunx cf d1 migrations 
 ## Before a live event
 
 1. Send real email through Resend.
-2. With the ticket service, make, cancel and refund a purchase in Stripe test mode.
+2. With the backend you chose, make, cancel and refund a purchase in Stripe test mode.
 3. Rehearse gate check-in on the devices and network you will use.
 4. Import and check the records the snapshot converter leaves out.
 5. Integration-test the Cloud Run and Lambda images if you plan to use them.

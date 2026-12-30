@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { handle } from "../src/app";
 import type { Query } from "../src/db";
-import { sign } from "../src/ticketing";
+import { sign } from "../src/tickets/ticketbrew";
 
 const files = [...new Bun.Glob("migrations/*.sql").scanSync(".")].sort();
 const schema = (
@@ -33,6 +33,7 @@ beforeEach(() => {
   db.exec(`DELETE FROM mail_queue;
 UPDATE events SET tickets_locked=0,waiver=NULL,tickets_per_sale=4 WHERE id=17;
 UPDATE ticket_types SET active=0 WHERE event_id=17;
+UPDATE settings SET ticketing='ticketbrew';
 INSERT INTO ticket_types(id,event_id,name,price,quantity,active,transferable,sale_start_date,sale_end_date) VALUES
  (900,17,'Test pass',50,3,1,1,'2027-01-01 00:00:00','2027-09-01 00:00:00'),
  (901,17,'Free pass',0,5,1,0,'2027-01-01 00:00:00','2027-09-01 00:00:00');
@@ -154,7 +155,7 @@ test("without a configured service nothing is offered or accepted", async () => 
   const home = await visit("/", buyer, undefined, off);
   expect(await home.text()).not.toContain("Purchase Tickets");
   expect(home.headers.get("content-security-policy")).toContain(
-    "form-action 'self';",
+    "form-action 'self' https://checkout.stripe.com;",
   );
   const api = await handle(
     new Request(config.APP_URL + "/api/ticketing/catalog", {
@@ -172,7 +173,7 @@ test("leaving for the service creates a signed session for the signed-in person"
   const home = await visit("/");
   expect(await home.text()).toContain("Purchase Tickets");
   expect(home.headers.get("content-security-policy")).toContain(
-    "form-action 'self' https://tickets.example.org;",
+    "form-action 'self' https://tickets.example.org https://checkout.stripe.com;",
   );
   const handoff = await leave("/tickets/buy");
   const sent = sessions[0];

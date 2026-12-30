@@ -1,13 +1,33 @@
-// Potion Lite's side of the ticket service. The service (TicketBrew today) takes payments and
-// shows the cart, transfer and refund screens. Every record stays here. See TICKETING.md.
+// The TicketBrew backend. TicketBrew takes payments and shows the cart, transfer and
+// refund screens; every record stays here. See TICKETING.md.
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, randomBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { allowed } from "./access";
-import type { Context } from "./context";
-import type { Query } from "./db";
-import { sendTransfer, transferable, transferInput } from "./profile";
-import { escape as e, richText, ticketing, type Config } from "./views";
+import { allowed } from "../access";
+import type { Context } from "../context";
+import type { Query } from "../db";
+import { sendTransfer, transferable, transferInput } from "../profile";
+import { richText, ticketing, type Config } from "../views";
+import {
+  Refused,
+  cents,
+  type Cart,
+  type Line,
+  completeCart,
+  currentCart,
+  insertCart,
+  int,
+  nextSale,
+  offers,
+  pickLines,
+  refuse,
+  releaseCart,
+  sale,
+  stamp,
+  subtotal,
+  text,
+} from "./core";
+import { storedMode } from "./backend";
 
 type Purpose = "purchase" | "transfer" | "refund" | "stripe";
 
@@ -43,16 +63,10 @@ function verified(secret: string, req: Request, body: string) {
   return difference === 0;
 }
 
-const stamp = (now: string, seconds: number) =>
-  new Date(Date.parse(now.replace(" ", "T") + "Z") + seconds * 1000)
-    .toISOString()
-    .slice(0, 19)
-    .replace("T", " ");
-
 // ------------------------------------------------------------ Leaving for the service
 
 /** Create a session with the ticket service and send the browser to it. */
-async function handOff(
+export async function handOff(
   c: Context,
   purpose: Purpose,
   subject: number | null,
@@ -132,80 +146,6 @@ async function handOff(
   }
 }
 
-type Sale = {
-  name: string;
-  open: number;
-  waiver: string | null;
-  signed: number;
-};
-export async function sale(q: Query, event: number, user: number, now: string) {
-  const [row] = await q<Sale>(
-    `SELECT e.name,e.waiver,
- (e.active=1 AND e.tickets_locked=0 AND e.lockdown=0 AND e.end_date>date(?)
-  AND NOT EXISTS(SELECT 1 FROM settings WHERE lockdown=1)) open,
- (coalesce(e.waiver,'')='' OR EXISTS(SELECT 1 FROM signed_waivers w WHERE w.event_id=e.id AND w.user_id=? AND w.content=e.waiver)) signed
- FROM events e WHERE e.id=? AND e.deleted_at IS NULL`,
-    now,
-    user,
-    event,
-  );
-  return row;
-}
-
-/** /tickets/buy and /tickets/transfer, where a signed-in participant leaves for the service. */
-export async function ticketPages(c: Context): Promise<Response> {
-  const { path, req, q, user, now, config, render } = c;
-  if (!ticketing(config) || !["GET", "HEAD"].includes(req.method))
-    return render("Not found", "", 404);
-  const params = new URL(req.url).searchParams;
-  if (path === "/tickets/transfer") {
-    const query = ["purchased", "reserved"]
-      .map((k) =>
-        /^\d+$/.test(params.get(k) ?? "") ? k + "=" + params.get(k) : "",
-      )
-      .find(Boolean);
-    const chosen = query ? Number(query.split("=")[1]) : null;
-    // A reserved ticket is marked with a negative number.
-    return handOff(
-      c,
-      "transfer",
-      chosen && query!.startsWith("reserved") ? -chosen : chosen,
-      "/profile/transfers?saved=1",
-      "/profile/transfers",
-    );
-  }
-  if (path !== "/tickets/buy") return render("Not found", "", 404);
-  const state = await sale(q, user.event_id, user.id, now);
-  if (!state?.open)
-    return render("Purchase Tickets", "<p>Ticket sales are closed.</p>");
-  if (!state.signed) {
-    const [profile] = await q<{ name: string | null }>(
-      "SELECT name FROM users WHERE id=?",
-      user.id,
-    );
-    const version = bytesToHex(sha256(utf8ToBytes(state.waiver ?? "")));
-    return render(
-      "Purchase Tickets",
-      `<section class="card"><h2>${e(state.name)} waiver</h2><p>Sign the waiver to continue to ticket selection.</p><div class="prose">${richText(state.waiver)}</div>
- ${
-   profile.name
-     ? `<form method="post" action="/profile/waivers"><input type="hidden" name="version" value="${version}"><input type="hidden" name="next" value="buy">
- <p>I agree to the terms of this waiver and understand I am signing it electronically.</p>
- <label>Full legal name as listed in your profile <input required name="signature" maxlength="255"></label><button class="primary">Sign and continue</button></form>`
-     : '<p><a href="/profile/account">Add your legal name to sign</a></p>'
- }</section>`,
-    );
-  }
-  const reserved = Number(params.get("reserved"));
-  return handOff(
-    c,
-    "purchase",
-    Number.isSafeInteger(reserved) && reserved > 0 ? reserved : null,
-    "/profile",
-    "/profile",
-  );
-}
-
 /** Staff leave for the service to move money or look it up. Callers check permission. */
 export const refundHandOff = (c: Context, order: number) =>
   handOff(
@@ -226,35 +166,6 @@ export const stripeHandOff = (c: Context, person: number) =>
 
 // ------------------------------------------------------------ Calls from the service
 
-type Offer = {
-  id: number;
-  reservation: number | null;
-  name: string;
-  description: string | null;
-  price: number;
-  addon: number;
-  expiration_date: string | null;
-  available: number;
-};
-type Line = {
-  id: number;
-  reservation: number | null;
-  price: number;
-  name: string;
-  quantity: number;
-};
-type Cart = {
-  id: number;
-  event_id: number;
-  user_id: number;
-  status: string;
-  stripe_checkout_id: string | null;
-  expiration_date: string;
-  total: number;
-  tax: number;
-  fees: number;
-  selection: string;
-};
 type Handoff = {
   id: string;
   purpose: Purpose;
@@ -265,66 +176,6 @@ type Handoff = {
   admin: number;
   role: string;
 };
-const cents = (amount: number) => Math.round(amount * 100);
-
-// A cart holds its tickets until it expires, or, once payment has started, until the
-// service says it was paid or abandoned.
-const active = `(c.expiration_date>a.stamp AND c.status IN ('open','checkout')
-  OR c.status='checkout' AND c.stripe_checkout_id IS NOT NULL)`;
-// The same calculation runs inside the INSERT, so competing sales cannot both succeed.
-const catalog = `WITH args(uid,eid,stamp) AS (VALUES(?,?,?)),
- sale AS (
- SELECT ev.*,a.uid,a.stamp FROM events ev JOIN args a ON ev.id=a.eid
- WHERE ev.active=1 AND ev.tickets_locked=0 AND ev.lockdown=0
- AND ev.deleted_at IS NULL AND ev.end_date>date(a.stamp)
- AND NOT EXISTS(SELECT 1 FROM settings WHERE lockdown=1)
- ), stock AS (
- SELECT t.*,
- (SELECT count(*) FROM purchased_tickets p WHERE p.ticket_type_id=t.id AND p.deleted_at IS NULL) sold,
- (SELECT count(*) FROM purchased_tickets p WHERE p.ticket_type_id=t.id AND p.deleted_at IS NULL AND p.user_id=a.uid) owned,
- coalesce((SELECT sum(i.quantity) FROM cart_items i JOIN carts c ON c.id=i.cart_id
- WHERE i.ticket_type_id=t.id AND ${active}),0) held,
- a.uid,a.stamp,a.tickets_per_sale
- FROM ticket_types t JOIN sale a ON a.id=t.event_id
- WHERE t.deleted_at IS NULL AND t.price>=0
- ), offers AS (
- SELECT id,NULL reservation,name,price,description,addon,NULL expiration_date,
- min(CASE WHEN quantity>0 THEN quantity-sold-held ELSE 0 END,tickets_per_sale,
-  CASE WHEN max_per_user>0 THEN max_per_user-owned ELSE tickets_per_sale END) available
- FROM stock WHERE active=1 AND stamp BETWEEN sale_start_date AND sale_end_date
- UNION ALL
- SELECT a.id,r.id,a.name,a.price,a.description,a.addon,r.expiration_date,1
- FROM stock a JOIN reserved_tickets r ON r.ticket_type_id=a.id AND r.user_id=a.uid
- WHERE (r.expiration_date>a.stamp OR (r.expiration_date IS NULL AND a.stamp BETWEEN a.sale_start_date AND a.sale_end_date))
- AND (a.max_per_user=0 OR a.owned<a.max_per_user)
- AND NOT EXISTS(SELECT 1 FROM purchased_tickets WHERE reserved_ticket_id=r.id)
- AND NOT EXISTS(SELECT 1 FROM ticket_transfer_items i JOIN ticket_transfers x ON x.id=i.ticket_transfer_id
- WHERE i.ticket_type='reservedTicket' AND i.ticket_id=r.id AND x.completed=0)
- AND NOT EXISTS(SELECT 1 FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE i.reserved_ticket_id=r.id AND ${active})
- )`;
-const waiverSigned = `(coalesce(s.waiver,'')='' OR EXISTS(
- SELECT 1 FROM signed_waivers w WHERE w.event_id=s.id AND w.user_id=s.uid AND w.content=s.waiver))`;
-
-class Refused extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-const refuse = (status: number, message: string): never => {
-  throw new Refused(status, message);
-};
-const int = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : refuse(422, "A whole number is required.");
-const text = (value: unknown, max = 255) =>
-  typeof value === "string" && value && value.length <= max
-    ? value
-    : refuse(422, "A text value is missing or too long.");
-
 /** The visit named in the request. Its owner must still be allowed to sign in. */
 async function visit(q: Query, now: string, id: unknown, purpose: Purpose[]) {
   const [row] = await q<Handoff>(
@@ -340,14 +191,6 @@ async function visit(q: Query, now: string, id: unknown, purpose: Purpose[]) {
   return row;
 }
 
-async function currentCart(q: Query, h: Handoff, now: string) {
-  const [cart] = await q<Cart>(
-    `SELECT c.* FROM carts c,(SELECT ? stamp) a WHERE c.user_id=? AND ${active} ORDER BY c.id DESC LIMIT 1`,
-    now,
-    h.user_id,
-  );
-  return cart;
-}
 function cartData(cart: Cart) {
   const lines: Line[] = JSON.parse(cart.selection);
   return {
@@ -380,30 +223,18 @@ async function catalogData(q: Query, h: Handoff, now: string) {
   );
   const content = (name: string) =>
     richText(pages.find((p) => p.page === name)?.content ?? "");
-  const offers = await q<Offer>(
-    catalog +
-      " SELECT * FROM offers WHERE available>0 ORDER BY addon,id,reservation",
-    h.user_id,
-    h.event_id,
-    now,
-  );
-  const [next] = await q<{ sale_start_date: string }>(
-    `SELECT sale_start_date FROM ticket_types WHERE event_id=? AND active=1 AND deleted_at IS NULL
- AND quantity>0 AND sale_start_date>? ORDER BY sale_start_date LIMIT 1`,
-    h.event_id,
-    now,
-  );
-  const cart = await currentCart(q, h, now);
+  const available = await offers(q, h, now);
+  const cart = await currentCart(q, h.user_id, now);
   return {
     open: !!state.open,
     signed: !!state.signed,
     tickets_per_sale: event.tickets_per_sale,
-    next_sale: next?.sale_start_date ?? null,
+    next_sale: await nextSale(q, h.event_id, now),
     content: {
       purchase: content("ticket-purchase"),
       checkout: content("checkout"),
     },
-    offers: offers.map((o) => ({
+    offers: available.map((o) => ({
       id: o.id,
       reservation: o.reservation,
       name: o.name,
@@ -419,72 +250,14 @@ async function catalogData(q: Query, h: Handoff, now: string) {
 
 /** Hold the chosen tickets at the prices and charges the buyer was shown. */
 async function hold(q: Query, h: Handoff, now: string, input: any) {
-  if (
-    !Array.isArray(input.items) ||
-    !input.items.length ||
-    input.items.length > 98
-  )
-    return refuse(422, "Choose at least one ticket.");
-  const offers = await q<Offer>(
-    catalog + " SELECT * FROM offers WHERE available>0",
-    h.user_id,
-    h.event_id,
-    now,
-  );
-  const seen = new Set<string>();
-  const lines: Line[] = input.items.map((item: any) => {
-    const id = int(item?.id),
-      reservation = item?.reservation == null ? null : int(item.reservation),
-      quantity = int(item?.quantity);
-    const key = id + ":" + reservation;
-    const offer = offers.find(
-      (o) => o.id === id && o.reservation === reservation,
-    );
-    if (seen.has(key) || !offer || quantity < 1 || quantity > offer.available)
-      return refuse(
-        409,
-        "Those tickets are no longer available in that quantity.",
-      );
-    seen.add(key);
-    return { id, reservation, quantity, name: offer.name, price: offer.price };
-  });
+  const lines = pickLines(await offers(q, h, now), input.items);
   const tax = int(input.tax_cents),
     fees = int(input.fees_cents);
-  const subtotal = lines.reduce((n, l) => n + cents(l.price) * l.quantity, 0);
-  if (subtotal !== int(input.subtotal_cents))
+  if (subtotal(lines) !== int(input.subtotal_cents))
     return refuse(409, "Prices have changed. Review your tickets again.");
-  if (subtotal === 0 && tax + fees !== 0)
+  if (subtotal(lines) === 0 && tax + fees !== 0)
     return refuse(422, "Free tickets carry no tax or fees.");
-  const [held] = await q<{ id: number }>(
-    catalog +
-      `, basket(selection) AS (VALUES(?)),
- requested AS (SELECT value->>'$.id' id,value->>'$.reservation' reservation,value->>'$.quantity' amount,
- value->>'$.price' price,value->>'$.name' name FROM basket,json_each(selection))
- INSERT INTO carts(user_id,event_id,created_at,expiration_date,selection,total,tax,fees)
- SELECT uid,id,stamp,datetime(stamp,'+10 minutes'),selection,?,?,? FROM sale s,basket
- WHERE ${waiverSigned} AND NOT EXISTS(SELECT 1 FROM carts c,args a WHERE c.user_id=a.uid AND ${active})
- AND coalesce((SELECT sum(amount) FROM requested WHERE reservation IS NULL),0)<=s.tickets_per_sale
- AND NOT EXISTS(SELECT 1 FROM requested r LEFT JOIN offers o ON o.id=r.id AND o.reservation IS r.reservation
- WHERE o.id IS NULL OR r.amount>o.available OR r.price<>o.price)
- AND NOT EXISTS(SELECT 1 FROM requested r JOIN stock t ON t.id=r.id
- GROUP BY r.id HAVING t.max_per_user>0 AND sum(r.amount)+t.owned>t.max_per_user
- OR sum(CASE WHEN r.reservation IS NULL THEN r.amount ELSE 0 END)>0
- AND sum(CASE WHEN r.reservation IS NULL THEN r.amount ELSE 0 END)+t.sold+t.held>t.quantity)
- RETURNING id`,
-    h.user_id,
-    h.event_id,
-    now,
-    JSON.stringify(lines),
-    (subtotal + tax + fees) / 100,
-    tax / 100,
-    fees / 100,
-  );
-  if (!held)
-    return refuse(
-      409,
-      "Those tickets could not be held. Check the limits, or finish your other checkout.",
-    );
-  const [cart] = await q<Cart>("SELECT * FROM carts WHERE id=?", held.id);
+  const cart = await insertCart(q, h, now, lines, tax, fees, "ticketbrew");
   return { cart: cartData(cart) };
 }
 
@@ -503,11 +276,9 @@ async function checkout(q: Query, h: Handoff, now: string, input: any) {
   return saved ? { ok: true } : refuse(409, "Your tickets are no longer held.");
 }
 
-/** Give up a hold. A cart with a payment session needs that session's ID, proving it was closed. */
 async function release(q: Query, now: string, input: any) {
-  await q(
-    `UPDATE carts SET status='expired',expiration_date=?,checkout_url=NULL
- WHERE id=? AND status IN ('open','checkout') AND coalesce(stripe_checkout_id,'')=?`,
+  await releaseCart(
+    q,
     now,
     int(input.cart_id),
     input.stripe_checkout_id ? text(input.stripe_checkout_id) : "",
@@ -515,41 +286,19 @@ async function release(q: Query, now: string, input: any) {
   return { ok: true };
 }
 
-/** Issue the tickets for a paid or free cart. Safe to repeat. */
 async function complete(q: Query, now: string, input: any) {
-  const cart = int(input.cart_id),
-    paid = int(input.paid_cents),
-    session = input.stripe_checkout_id ? text(input.stripe_checkout_id) : "";
-  const existing = () =>
-    q<{ id: number; stripe_checkout_id: string | null }>(
-      "SELECT id,stripe_checkout_id FROM orders WHERE cart_id=?",
-      cart,
-    );
-  let [order] = await existing();
-  if (!order) {
-    const [row] = await q<Cart>("SELECT * FROM carts WHERE id=?", cart);
-    if (!row) return refuse(404, "Cart not found.");
-    if (paid !== cents(row.total) || session !== (row.stripe_checkout_id ?? ""))
-      return refuse(409, "The payment does not match this cart.");
-    // A free cart never starts a payment, so only its owner's visit may complete it.
-    if (!session) {
-      const h = await visit(q, now, input.handoff, ["purchase"]);
-      if (paid !== 0 || h.user_id !== row.user_id || row.expiration_date <= now)
-        return refuse(409, "These tickets are no longer held.");
-    }
-    await q(
-      `INSERT OR IGNORE INTO orders(user_id,event_id,created_at,total,cart_id,stripe_checkout_id,stripe_payment_intent_id,tax,fees)
- SELECT user_id,event_id,?,total,id,stripe_checkout_id,nullif(?,''),tax,fees FROM carts
- WHERE id=? AND (status IN ('open','checkout') OR status='expired' AND stripe_checkout_id IS NOT NULL)`,
-      now,
-      input.payment_intent ? text(input.payment_intent) : "",
-      cart,
-    );
-    [order] = await existing();
-    if (!order) return refuse(409, "These tickets are no longer held.");
-  } else if ((order.stripe_checkout_id ?? "") !== session)
-    return refuse(409, "This cart was completed by a different payment.");
-  return { order_id: order.id };
+  const order = await completeCart(
+    q,
+    now,
+    {
+      cart: int(input.cart_id),
+      paid: int(input.paid_cents),
+      session: input.stripe_checkout_id ? text(input.stripe_checkout_id) : "",
+      intent: input.payment_intent ? text(input.payment_intent) : "",
+    },
+    async () => (await visit(q, now, input.handoff, ["purchase"])).user_id,
+  );
+  return { order_id: order };
 }
 
 async function transferData(q: Query, h: Handoff, now: string) {
@@ -716,21 +465,28 @@ export async function ticketingApi(
   try {
     const input = JSON.parse(raw);
     const as = (...purpose: Purpose[]) => visit(q, now, input.handoff, purpose);
+    // New sales and transfers stop when another backend is selected. Calls that finish
+    // or record money already in flight keep working.
+    const selected = async (...purpose: Purpose[]) => {
+      if ((await storedMode(q)) !== "ticketbrew")
+        return refuse(423, "Ticketing has moved. Return to Potion Lite.");
+      return as(...purpose);
+    };
     switch (new URL(req.url).pathname.slice("/api/ticketing/".length)) {
       case "catalog":
-        return reply(await catalogData(q, await as("purchase"), now));
+        return reply(await catalogData(q, await selected("purchase"), now));
       case "hold":
-        return reply(await hold(q, await as("purchase"), now, input));
+        return reply(await hold(q, await selected("purchase"), now, input));
       case "checkout":
-        return reply(await checkout(q, await as("purchase"), now, input));
+        return reply(await checkout(q, await selected("purchase"), now, input));
       case "release":
         return reply(await release(q, now, input));
       case "complete":
         return reply(await complete(q, now, input));
       case "tickets":
-        return reply(await transferData(q, await as("transfer"), now));
+        return reply(await transferData(q, await selected("transfer"), now));
       case "transfer":
-        return reply(await transfer(q, await as("transfer"), now, input));
+        return reply(await transfer(q, await selected("transfer"), now, input));
       case "refund-quote":
         return reply(await refundQuote(q, await as("refund")));
       case "refunded":

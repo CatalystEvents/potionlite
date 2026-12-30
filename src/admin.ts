@@ -22,11 +22,12 @@ import {
 } from "./admin-ui";
 import { passwordHash } from "./auth";
 import type { Context } from "./context";
-import { refundHandOff, stripeHandOff } from "./ticketing";
-import { ticketing } from "./views";
+import { refundHandOff, stripeHandOff } from "./tickets/ticketbrew";
+import { ticketingSettings } from "./tickets/settings";
+import { stripeApi, stripeKeys } from "./tickets/stripe";
 import { parseCsv } from "./csv";
 import { show, toLocal, toUtc, validDate, validZone } from "./time";
-import { escape as e, richText } from "./views";
+import { escape as e, richText, ticketing } from "./views";
 
 type Value = string | number | null;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -2134,26 +2135,70 @@ async function orders(c: Context, id: number, tab: string) {
   );
   const moved = tickets.filter((t) => t.user_id !== o.user_id);
   const paid = Math.round(o.total * 100);
+  // Money goes back the way it came in.
+  const [{ backend }] = await c.q<{ backend: string | null }>(
+    "SELECT (SELECT backend FROM carts WHERE id=orders.cart_id) backend FROM orders WHERE id=?",
+    id,
+  );
+  const keys = paid ? await stripeKeys(c.config, c.q) : null;
+  const via = !paid
+    ? "free"
+    : backend === "simple"
+      ? "dashboard"
+      : backend === "ticketbrew" || (!backend && ticketing(c.config))
+        ? "ticketbrew"
+        : "stripe";
   const blocked = o.refunded
     ? "This order has already been refunded."
-    : moved.length
-      ? `Every ticket must belong to the original buyer. ${moved.map((t) => "#" + t.id).join(", ")} now belong${moved.length === 1 ? "s" : ""} to someone else.`
-      : paid && !o.stripe_payment_intent_id
-        ? "This order has no payment on record to refund."
-        : paid && !ticketing(c.config)
-          ? "The ticket service is not connected, so this portal cannot return money."
-          : "";
+    : via === "dashboard"
+      ? "Refund this order in the Stripe dashboard. Its tickets are then voided automatically."
+      : moved.length
+        ? `Every ticket must belong to the original buyer. ${moved.map((t) => "#" + t.id).join(", ")} now belong${moved.length === 1 ? "s" : ""} to someone else.`
+        : paid && !o.stripe_payment_intent_id
+          ? "This order has no payment on record to refund."
+          : via === "ticketbrew" && !ticketing(c.config)
+            ? "The ticket service is not connected, so this portal cannot return money."
+            : via === "stripe" && !keys
+              ? "Stripe is not connected, so this portal cannot return money."
+              : "";
   const url = l.path + "/" + id;
   if (post) {
     const action = c.form.get("action");
     if (blocked && (action === "refund" || action === "start-refund"))
       return invalid(c, blocked, 409);
-    // Money is returned by the ticket service, which reports back when it has.
-    if (paid && action === "start-refund") {
+    // TicketBrew returns its own payments and reports back when it has.
+    if (via === "ticketbrew" && action === "start-refund") {
       c.changes = { refund_started: true, total: o.total };
       return refundHandOff(c, id);
     }
-    if (paid || action !== "refund") return missing(c);
+    if (via === "ticketbrew" || action !== "refund") return missing(c);
+    if (via === "stripe") {
+      try {
+        const refund = await stripeApi<{ status: string }>(
+          c.config,
+          keys!.key,
+          "/refunds",
+          {
+            body: new URLSearchParams({
+              payment_intent: o.stripe_payment_intent_id,
+              amount: String(paid),
+              reason: "requested_by_customer",
+              "metadata[order_id]": String(id),
+              "metadata[user_id]": String(o.user_id),
+            }),
+            idempotency: `potion-refund-${id}-${o.stripe_payment_intent_id}`,
+          },
+        );
+        if (["failed", "canceled"].includes(refund.status))
+          throw Error("Refund failed");
+      } catch {
+        return invalid(
+          c,
+          "Stripe did not accept the refund. Nothing was changed.",
+          502,
+        );
+      }
+    }
     await c.q("UPDATE orders SET refunded=1 WHERE id=? AND refunded=0", id);
     c.changes = { refunded: [0, 1], total: o.total };
     return saved(c, url);
@@ -2171,6 +2216,18 @@ async function orders(c: Context, id: number, tab: string) {
       ["Sales tax", money(tax)],
       ["Fees", money(fees)],
       ["Total", money(o.total)],
+      ...(o.stripe_payment_intent_id
+        ? ([
+            [
+              "Payment",
+              link(
+                "https://dashboard.stripe.com/payments/" +
+                  o.stripe_payment_intent_id,
+                o.stripe_payment_intent_id,
+              ),
+            ],
+          ] as [string, string][])
+        : []),
     ]) +
       "<h2>Tickets</h2>" +
       table(
@@ -2189,7 +2246,7 @@ async function orders(c: Context, id: number, tab: string) {
           : actions(
               button(
                 url,
-                paid ? "start-refund" : "refund",
+                via === "ticketbrew" ? "start-refund" : "refund",
                 "Refund order",
                 "Refund this order and return its tickets to the pool?",
               ),
@@ -2582,13 +2639,18 @@ async function users(c: Context, id: number, tab: string) {
   );
   if (!u) return missing(c);
   const url = `${base}/${id}`;
+  // Lite looks payments up itself unless TicketBrew holds the Stripe connection.
+  const keys = await stripeKeys(c.config, c.q);
+  const viaBrew =
+    !!ticketing(c.config) && (c.user.ticketing === "ticketbrew" || !keys);
+  const showStripe = viaBrew || !!keys;
   const available = userTabs.filter(
     ([key]) =>
       (c.user.admin ||
         !["edit", "carts", "shifts", "scans", "audits", "stripe"].includes(
           key,
         )) &&
-      (key !== "stripe" || ticketing(c.config)),
+      (key !== "stripe" || showStripe),
   );
   if (!available.some(([key]) => key === tab)) return missing(c);
   const nav = tabs(
@@ -2606,7 +2668,53 @@ async function users(c: Context, id: number, tab: string) {
       ? saved(c, url)
       : invalid(c, "Another account uses this email address.", 409);
   }
-  if (tab === "stripe") return post ? missing(c) : stripeHandOff(c, id);
+  if (tab === "stripe") {
+    if (post) return missing(c);
+    if (viaBrew) return stripeHandOff(c, id);
+    let body = `<p>${link(url + "/stripe?fetch=1", "Fetch payment intents")}</p>`;
+    if (new URL(c.req.url).searchParams.has("fetch")) {
+      const { data } = await stripeApi<{ data: Row[] }>(
+        c.config,
+        keys!.key,
+        "/payment_intents/search?" +
+          new URLSearchParams({
+            query: `metadata['user_id']:'${id}'`,
+            limit: "100",
+            "expand[]": "data.latest_charge",
+          }),
+      );
+      body = table(
+        "Payment intents",
+        ["Payment", "Date", "Amount", "Status", "Cart", "Tickets"],
+        data.map((p) => [
+          link("https://dashboard.stripe.com/payments/" + p.id, p.id),
+          when(
+            c,
+            new Date(p.created * 1000)
+              .toISOString()
+              .slice(0, 19)
+              .replace("T", " "),
+          ),
+          money(p.amount / 100),
+          e(
+            p.latest_charge?.refunded
+              ? "refunded"
+              : p.latest_charge?.disputed
+                ? "disputed"
+                : String(p.status).replaceAll("_", " "),
+          ),
+          /^\d+$/.test(p.metadata?.cart_id ?? "")
+            ? link(
+                "/admin/carts/" + p.metadata.cart_id,
+                "#" + p.metadata.cart_id,
+              )
+            : "",
+          e(p.metadata?.ticket_quantity),
+        ]),
+      );
+    }
+    return c.render(u.display, nav + body);
+  }
   if (tab) {
     if (post) return missing(c);
     let give = "";
@@ -2881,6 +2989,7 @@ const sections: Record<
   bans,
   lockdown,
   audits,
+  ticketing: ticketingSettings,
   "ticket-types": ticketTypes,
   "reserved-tickets": reservedTickets,
   "purchased-tickets": purchasedTickets,

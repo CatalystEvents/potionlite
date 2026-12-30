@@ -1,8 +1,12 @@
+import { storedColumns, type Mode } from "./tickets/backend";
 export type Query = <T>(
   sql: string,
   ...args: (string | number)[]
 ) => Promise<T[]>;
 export type Attendee = {
+  /** Who sells tickets right now. */
+  ticketing: Mode;
+  stripe_saved: number;
   email: string;
   user_id: number;
   id: number;
@@ -25,7 +29,7 @@ export async function attendee(
     await query<Attendee>(
       `SELECT u.email,u.id,u.admin,u.gate,u.role,s.user_id,
  (SELECT count(*) FROM notifications WHERE user_id=u.id AND read_at IS NULL) unread,
- settings.lockdown global_lock,settings.banner,coalesce(s.active_event_id,cast(? as integer)) event_id,
+ settings.lockdown global_lock,settings.banner,${storedColumns},coalesce(s.active_event_id,cast(? as integer)) event_id,
  EXISTS(SELECT 1 FROM ticket_transfers WHERE completed=0 AND (recipient_user_id=u.id OR recipient_email=u.email)) pending
  FROM settings CROSS JOIN sessions s JOIN users u ON u.id=s.user_id WHERE u.deleted_at IS NULL AND token_hash=? AND expires_at>?
  AND NOT EXISTS(SELECT 1 FROM bans WHERE user_id=u.id AND lifted_at IS NULL AND (expired_at IS NULL OR expired_at>?))`,

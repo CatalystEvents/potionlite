@@ -101,13 +101,13 @@ test("dashboard preserves formatting and strips unsafe markup", async () => {
   expect(html).toContain('<strong>Hi</strong><a href="/profile">');
   expect(html).not.toMatch(/onclick|javascript:/);
 });
-test("ticket sales and checkout are not part of this portal", async () => {
-  for (const path of ["/purchase", "/cart", "/purchase/checkout"])
+test("ticket sales stay off until an administrator turns them on", async () => {
+  for (const path of ["/tickets/buy", "/tickets/transfer"])
     expect((await get(path)).status).toBe(404);
-  expect((await post("/stripe/webhook")).status).toBe(404);
-  expect(await (await get("/")).text()).not.toContain('href="/purchase"');
+  expect((await post("/stripe/webhook")).status).toBe(503);
+  expect(await (await get("/")).text()).not.toContain('href="/tickets/buy"');
   expect((await get("/")).headers.get("content-security-policy")).toContain(
-    "form-action 'self';",
+    "form-action 'self' https://checkout.stripe.com;",
   );
 });
 test("reservation eligibility and transfer notices", async () => {

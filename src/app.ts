@@ -9,7 +9,10 @@ import { auth } from "./auth";
 import { volunteer } from "./volunteer";
 import { art } from "./art";
 import { gate, gateAssets } from "./gate";
-import { ticketingApi, ticketPages } from "./ticketing";
+import { ticketPages } from "./tickets";
+import { effective } from "./tickets/backend";
+import { apiBase, webhook } from "./tickets/stripe";
+import { ticketingApi } from "./tickets/ticketbrew";
 import { admin } from "./admin";
 import { allowed } from "./access";
 import type { Context } from "./context";
@@ -31,7 +34,7 @@ const headers = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "private, no-store",
   "Content-Security-Policy":
-    "default-src 'none'; img-src 'self'; script-src 'self'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'none'; img-src 'self'; script-src 'self'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
 };
@@ -59,15 +62,18 @@ export async function handle(
   date = new Date(),
 ) {
   const response = await route(req, config, query, date);
-  // Forms may redirect to the ticket service.
+  // Forms may redirect to the ticket service, or to a local stand-in for Stripe.
   const service = ticketing(config);
+  const origins = [service?.url, apiBase(config)]
+    .filter((url) => url && url !== "https://api.stripe.com")
+    .map((url) => new URL(url!).origin);
   const policy = response.headers.get("Content-Security-Policy");
-  if (service && policy)
+  if (origins.length && policy)
     response.headers.set(
       "Content-Security-Policy",
       policy.replace(
         "form-action 'self'",
-        "form-action 'self' " + new URL(service.url).origin,
+        "form-action 'self' " + origins.join(" "),
       ),
     );
   if (req.method === "POST" && response.status < 400) {
@@ -93,6 +99,13 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
       },
     });
   const post = req.method === "POST";
+  if (path === "/stripe/webhook")
+    return webhook(
+      req,
+      config,
+      query,
+      date.toISOString().slice(0, 19).replace("T", " "),
+    );
   // Signed server-to-server calls carry no cookie or Origin header.
   if (path.startsWith("/api/ticketing/"))
     return ticketingApi(
@@ -197,6 +210,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
       );
     }
     if (!user || !hash) return redirect("/login");
+    user.ticketing = effective(config, user);
     if (
       (management && !allowed(user, section, post)) ||
       (atGate && !user.gate && !user.admin)
@@ -296,7 +310,9 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     if (management) {
       if (
         !data &&
-        !["events", "users", "lockdown", undefined].includes(section)
+        !["events", "users", "lockdown", "ticketing", undefined].includes(
+          section,
+        )
       )
         return ctx.render(
           "Select an event",
@@ -335,7 +351,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
             ctx.changes ??
               Object.fromEntries(
                 [...form]
-                  .filter(([key]) => !/password|token/.test(key))
+                  .filter(([key]) => !/password|token|secret/.test(key))
                   .slice(0, 40)
                   .map(([key, value]) => [key, value.slice(0, 500)]),
               ),

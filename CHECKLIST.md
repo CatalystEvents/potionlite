@@ -1,8 +1,8 @@
 # Parity checklist
 
-Every participant and staff action in [Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), taken from its screens, policies and roles. Potion Lite owns all records. TicketBrew is a temporary service for steps which involve money, plus the new transfer form.
+Every participant and staff action in [Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), taken from its screens, policies and roles. Potion Lite owns all records. Money is taken by one of three backends, chosen under Admin → Ticketing: Potion Lite Tickets (all of it here), TicketBrew (a temporary service for payment, transfer and refund screens) or Simple Stripe (a reduced set, listed below).
 
-**Home:** `Lite` is Potion Lite. `Lite → Brew` starts in Potion Lite and finishes on a TicketBrew page. **State:** what was true before this work (`have`, or `gap`). **Proof** says how the row was checked: `Test` is an automated test, `Browser` means it was driven in a browser with both applications running locally (payments against a stand-in for Stripe, not Stripe itself), and `Page loads` means the screen rendered but the action was not repeated this time.
+**Home:** `Lite` is Potion Lite. `Lite → Brew` means that with the TicketBrew backend it starts in Potion Lite and finishes on a TicketBrew page; with Potion Lite Tickets it stays in Potion Lite. **State:** what was true before this work (`have`, or `gap`). **Proof** says how the row was checked: `Test` is an automated test, `Browser` means it was driven in a browser with both applications running locally (payments against a stand-in for Stripe, not Stripe itself), and `Page loads` means the screen rendered but the action was not repeated this time.
 
 ## Participants
 
@@ -148,6 +148,19 @@ Every participant and staff action in [Potion at 381dfb3](https://github.com/Cat
 | Create a user                                                           | Lite | have              | Test  |
 | Create a free ticket with the gate admin password                       | Lite | gap (admins only) | Test  |
 | Scan history and stats                                                  | Lite | have              | Test  |
+
+## Backends
+
+| Action                                                  | Proof                               |
+| ------------------------------------------------------- | ----------------------------------- |
+| Administrator picks a backend; unready ones are refused | Test, browser                       |
+| Paste a Stripe key; webhook is set up and key encrypted | Test, browser, Spin                 |
+| Potion Lite Tickets: cart, pay, empty cart, refund      | Test, browser; a purchase on Spin   |
+| Simple Stripe: buy, free ticket, dashboard refund       | Test, browser (free ticket in test) |
+| TicketBrew: buy, refund, open transfer                  | Test, browser                       |
+| Switching off mid-sale finishes the payment in progress | Test                                |
+
+Simple Stripe leaves out reservations, add-ons, transfers, tax, processing fees and refunds from the admin panel.
 
 ## Deliberate differences
 

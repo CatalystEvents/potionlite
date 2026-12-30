@@ -40,6 +40,24 @@ export default defineConfig(({ mode }) => {
               ),
             }
           : {}),
+        // Local testing only. In production use the admin panel or `cf workers secrets`.
+        ...(local
+          ? Object.fromEntries(
+              [
+                "APP_KEY",
+                "STRIPE_SECRET_KEY",
+                "STRIPE_WEBHOOK_SECRET",
+                "STRIPE_API_BASE",
+                "SALES_TAX_RATE",
+                "STRIPE_FEE_PERCENTAGE",
+                "STRIPE_FEE_FLAT",
+              ].flatMap((name) =>
+                process.env[name]
+                  ? [[name, bindings.text(process.env[name]!)]]
+                  : [],
+              ),
+            )
+          : {}),
         DB: bindings.d1({ name: "potionlite-demo", id: databaseId }),
       },
     },

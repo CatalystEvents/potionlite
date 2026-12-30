@@ -136,7 +136,7 @@ sup,
 [role="alert"] {
   color: #fb7185;
 }
-input:not([type="checkbox"]) {
+input:not([type="checkbox"], [type="radio"]) {
   margin-top: 8px;
   width: 100%;
   min-width: 0;
@@ -511,7 +511,7 @@ td {
   .auth .card {
     padding: 32px 22px;
   }
-  .auth input:not([type="checkbox"]) {
+  .auth input:not([type="checkbox"], [type="radio"]) {
     font-size: 16px;
   }
   .panel .card {
@@ -667,7 +667,7 @@ nav hr {
   min-height: 7rem;
   line-height: 1.5;
 }
-.panel input:not([type="checkbox"]) {
+.panel input:not([type="checkbox"], [type="radio"]) {
   font-size: 14px;
   font-weight: 400;
 }
@@ -1006,4 +1006,34 @@ meter::-moz-meter-bar {
   border-radius: 6px;
   font-size: 12px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.panel main label.choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 12px;
+  align-items: start;
+}
+.choice input {
+  accent-color: #009966;
+  width: 18px;
+  height: 18px;
+}
+.choice span {
+  display: block;
+}
+.choice .muted {
+  grid-column: 2;
+}
+.choice:has(input:disabled) strong {
+  opacity: 0.55;
+}
+.panel .card ol {
+  list-style: decimal;
+  padding-left: 20px;
+}
+.panel main .card h2 {
+  margin-top: 0;
+}
+.panel main .card article > div:first-child {
+  flex: 1;
 }
