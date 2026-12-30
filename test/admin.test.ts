@@ -290,7 +290,8 @@ test("waivers and page content are sanitized, and signed waivers are frozen", as
   expect(waiver).not.toMatch(/script>|onclick/);
   const editor = await text("/admin/events/17/content");
   expect(editor).toContain("Home Page");
-  expect(editor).not.toMatch(/Ticket Purchase Page|Checkout/);
+  expect(editor).toContain("Ticket Purchase Page");
+  expect(editor).toContain("Checkout Complete");
 });
 test("ticket types keep their price after a sale", async () => {
   expect(

@@ -10,6 +10,10 @@ app_url = { default = "http://localhost:3000" }
 default_event_id = { default = "1" }
 resend_api_key = { default = "", secret = true }
 app_key = { default = "", secret = true }
+# Origin only, no path. The placeholder is unused until ticketbrew_secret is set.
+ticketbrew_url = { default = "https://ticketbrew.invalid" }
+ticketbrew_secret = { default = "", secret = true }
+gate_admin_password = { default = "", secret = true }
 
 [[trigger.http]]
 route = "/..."
@@ -18,7 +22,7 @@ component = "potion"
 [component.potion]
 source = "dist/potion.wasm"
 sqlite_databases = ["default"]
-allowed_outbound_hosts = ["https://api.resend.com"]
+allowed_outbound_hosts = ["https://api.resend.com", "{{ ticketbrew_url }}"]
 [component.potion.variables]
 org_name = "{{ org_name }}"
 mail_from = "{{ mail_from }}"
@@ -26,5 +30,8 @@ app_url = "{{ app_url }}"
 default_event_id = "{{ default_event_id }}"
 resend_api_key = "{{ resend_api_key }}"
 app_key = "{{ app_key }}"
+ticketbrew_url = "{{ ticketbrew_url }}"
+ticketbrew_secret = "{{ ticketbrew_secret }}"
+gate_admin_password = "{{ gate_admin_password }}"
 [component.potion.build]
 command = "bun run build:spin"

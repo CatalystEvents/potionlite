@@ -213,6 +213,6 @@ export async function listing(
     l.search.length || filter.html
       ? `<form class="filters">${l.search.length ? `<label>Search<input type="search" name="q" value="${e(term)}"></label>` : ""}${filter.html}${trash ? '<input type="hidden" name="trash" value="1">' : ""}<button>Apply</button></form>`
       : "";
-  const pages = `<div class="actions">${page > 1 ? link(url({ page: String(page - 1) }), "Previous") : ""}${rows.length > 50 ? link(url({ page: String(page + 1) }), "Next") : ""}${l.deleted ? link(trash ? l.path : l.path + "?trash=1", trash ? "Hide deleted" : "Show deleted") : ""}</div>`;
+  const pages = `<div class="actions">${page > 1 ? link(url({ page: String(page - 1) }), "Previous") : ""}${rows.length > 50 ? link(url({ page: String(page + 1) }), "Next") : ""}${l.deleted ? link(trash ? c.path : c.path + "?trash=1", trash ? "Hide deleted" : "Show deleted") : ""}</div>`;
   return search + wrapped + pages;
 }

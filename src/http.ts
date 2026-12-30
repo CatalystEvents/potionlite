@@ -14,6 +14,9 @@ const config = {
   // Integrations stay disabled until these are set.
   RESEND_API_KEY: Bun.env.RESEND_API_KEY,
   APP_KEY: Bun.env.APP_KEY,
+  TICKETBREW_URL: Bun.env.TICKETBREW_URL,
+  TICKETBREW_SECRET: Bun.env.TICKETBREW_SECRET,
+  GATE_ADMIN_PASSWORD: Bun.env.GATE_ADMIN_PASSWORD,
 };
 const { query } = libsql(required("LIBSQL_URL"), Bun.env.LIBSQL_TOKEN);
 Bun.serve({

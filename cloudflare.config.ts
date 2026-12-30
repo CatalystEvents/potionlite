@@ -26,6 +26,20 @@ export default defineConfig(({ mode }) => {
             : "https://potionlite.sparkatl.xyz",
         ),
         DEFAULT_EVENT_ID: bindings.text(showcase ? "17" : "1"),
+        // The ticket service. In production, store TICKETBREW_SECRET with `cf workers secrets`.
+        ...(process.env.TICKETBREW_URL
+          ? { TICKETBREW_URL: bindings.text(process.env.TICKETBREW_URL) }
+          : {}),
+        ...(local && process.env.TICKETBREW_SECRET
+          ? { TICKETBREW_SECRET: bindings.text(process.env.TICKETBREW_SECRET) }
+          : {}),
+        ...(local && process.env.GATE_ADMIN_PASSWORD
+          ? {
+              GATE_ADMIN_PASSWORD: bindings.text(
+                process.env.GATE_ADMIN_PASSWORD,
+              ),
+            }
+          : {}),
         DB: bindings.d1({ name: "potionlite-demo", id: databaseId }),
       },
     },

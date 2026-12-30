@@ -66,7 +66,7 @@ export async function sendMail(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ from: config.MAIL_FROM, to: [to], subject, text }),
-    redirect: "error",
+    redirect: "manual",
   });
   if (!response.ok) throw new Error("Mail delivery failed");
 }

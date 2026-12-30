@@ -1,6 +1,6 @@
 # Potion Lite
 
-A TypeScript port of [CatalystEvents/Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), covering its participant, admin and gate panels. The upstream route provider leaves the v1 API disabled, so the API is not ported. Potion Lite does not sell tickets or take payments.
+A TypeScript port of [CatalystEvents/Potion at 381dfb3](https://github.com/CatalystEvents/Potion/tree/381dfb31ebef7bb2ff8bca100f63b71ad6c8d21b), covering its participant, admin and gate panels. The upstream route provider leaves the v1 API disabled, so the API is not ported. Potion Lite keeps every ticket and order. It does not take card payments itself yet: a separate, temporary [ticket service](TICKETING.md) handles checkout and refunds.
 
 ## Run locally
 
@@ -42,7 +42,7 @@ for f in migrations/*.sql test/demo.sql; do args+=(--sqlite "@$f"); done
 spin up "${args[@]}"
 ```
 
-Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Resend. Set the variables in spin.toml through a Spin variable provider for other environments. Only the Workers target has scheduled jobs. Elsewhere, failed mail is retried on the next successful form submission and monthly tax reports are not sent.
+Subsequent starts reuse the database with `spin up`. Test with `bun scripts/smoke.ts http://localhost:3000`. The component may only call Resend and the ticket service named in `ticketbrew_url`. Set the variables in spin.toml through a Spin variable provider for other environments. Only the Workers target has scheduled jobs. Elsewhere, failed mail is retried on the next successful form submission and monthly tax reports are not sent.
 
 The built-in SQLite file suits a single server with a persistent local disk and backups. Each additional server would get its own separate file and could oversell tickets, so use a shared [libSQL](#libsql) database for more than one. Create it, then pass a runtime configuration file kept outside the repository.
 
@@ -101,10 +101,15 @@ Apply the SQL to the target database, sign in, and change the password. Use `--r
 
 Each service stays off until its settings are present. On Cloudflare, store keys with `bunx cf workers secrets`. On other hosts, use environment or Spin variables of the same name.
 
-| Setting          | Purpose                                                                                     |
-| ---------------- | ------------------------------------------------------------------------------------------- |
-| `RESEND_API_KEY` | Email, including registration and password recovery. `MAIL_FROM` must be a verified sender. |
-| `APP_KEY`        | Accepts QR codes issued by an existing Potion installation.                                 |
+| Setting               | Purpose                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| `RESEND_API_KEY`      | Email, including registration and password recovery. `MAIL_FROM` must be a verified sender. |
+| `APP_KEY`             | Accepts QR codes issued by an existing Potion installation.                                 |
+| `TICKETBREW_URL`      | Origin of the [ticket service](TICKETING.md) for sales, refunds and hosted transfers.       |
+| `TICKETBREW_SECRET`   | Secret of at least 32 characters shared with that service. Required with the URL.           |
+| `GATE_ADMIN_PASSWORD` | Lets gate staff who are not administrators create a free ticket.                            |
+
+`TICKETBREW_URL` on Cloudflare is read from the environment when building. Store the secret with `bunx cf workers secrets`.
 
 On Cloudflare, an hourly trigger retries queued mail and queues the tax report on the first of each month.
 
@@ -138,9 +143,10 @@ For an authorized release, apply pending migrations with `bunx cf d1 migrations 
 ## Before a live event
 
 1. Send real email through Resend.
-2. Rehearse gate check-in on the devices and network you will use.
-3. Import and check the records the snapshot converter leaves out.
-4. Integration-test the Cloud Run and Lambda images if you plan to use them.
+2. With the ticket service, make, cancel and refund a purchase in Stripe test mode.
+3. Rehearse gate check-in on the devices and network you will use.
+4. Import and check the records the snapshot converter leaves out.
+5. Integration-test the Cloud Run and Lambda images if you plan to use them.
 
 ## Burn showcase and GitHub Pages
 

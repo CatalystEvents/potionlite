@@ -6,12 +6,22 @@ import privacy from "../views/privacy-policy.html?raw";
 import terms from "../views/terms-of-service.html?raw";
 export type Config = {
   APP_KEY?: string;
+  /** The ticket service which takes payments, and the secret shared with it. */
+  TICKETBREW_URL?: string;
+  TICKETBREW_SECRET?: string;
+  /** Lets gate staff create a free ticket, as in the original. */
+  GATE_ADMIN_PASSWORD?: string;
   RESEND_API_KEY?: string;
   ORG_NAME: string;
   MAIL_FROM: string;
   APP_URL: string;
   DEFAULT_EVENT_ID: string;
 };
+export function ticketing(config: Config) {
+  const url = config.TICKETBREW_URL?.replace(/\/+$/, ""),
+    secret = config.TICKETBREW_SECRET;
+  return url && secret ? { url, secret } : null;
+}
 export function escape(value: unknown) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -156,6 +166,8 @@ export function panel(
     ["/", "Dashboard", "home"],
     ["/profile", "My Profile", "profile"],
   ];
+  if (ticketing(config) && event.active)
+    items.push(["/tickets/buy", "Purchase Tickets", "ticket"]);
   items.push(["/volunteer", "Volunteer", "calendar"]);
   if (event.voting_enabled)
     items.push(["/art-grants", "Art Grants", "document"]);

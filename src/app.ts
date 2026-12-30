@@ -9,6 +9,7 @@ import { auth } from "./auth";
 import { volunteer } from "./volunteer";
 import { art } from "./art";
 import { gate, gateAssets } from "./gate";
+import { ticketingApi, ticketPages } from "./ticketing";
 import { admin } from "./admin";
 import { allowed } from "./access";
 import type { Context } from "./context";
@@ -22,6 +23,7 @@ import {
   panel,
   legal,
   richText,
+  ticketing,
   type Config,
 } from "./views";
 
@@ -57,6 +59,17 @@ export async function handle(
   date = new Date(),
 ) {
   const response = await route(req, config, query, date);
+  // Forms may redirect to the ticket service.
+  const service = ticketing(config);
+  const policy = response.headers.get("Content-Security-Policy");
+  if (service && policy)
+    response.headers.set(
+      "Content-Security-Policy",
+      policy.replace(
+        "form-action 'self'",
+        "form-action 'self' " + new URL(service.url).origin,
+      ),
+    );
   if (req.method === "POST" && response.status < 400) {
     try {
       await flushMail(config, query);
@@ -80,6 +93,14 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
       },
     });
   const post = req.method === "POST";
+  // Signed server-to-server calls carry no cookie or Origin header.
+  if (path.startsWith("/api/ticketing/"))
+    return ticketingApi(
+      req,
+      config,
+      query,
+      date.toISOString().slice(0, 19).replace("T", " "),
+    );
   const [, area, section] = path.split("/");
   const management = area === "admin",
     atGate = area === "gate";
@@ -96,7 +117,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     account ||
     management ||
     atGate ||
-    ["profile", "volunteer", "art-grants"].includes(area) ||
+    ["profile", "volunteer", "art-grants", "tickets"].includes(area) ||
     path === "/notifications" ||
     path === "/select";
   if (
@@ -324,6 +345,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     }
     if (atGate) return await gate(ctx);
     if (area === "profile") return await profileAction(ctx);
+    if (area === "tickets") return await ticketPages(ctx);
     if (area === "volunteer") return await volunteer(ctx);
     if (area === "art-grants") return await art(ctx);
     if (path === "/notifications") {
@@ -367,6 +389,10 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     if (reserved.length)
       body +=
         '<p class="alert">You have reserved tickets for this event! <a href="/profile">View tickets</a></p>';
+    if (allowed(user, "events"))
+      body =
+        `<p><a href="/admin/events/${user.event_id}/content">Edit Content</a></p>` +
+        body;
     if (user.pending)
       body +=
         '<p class="alert">You have pending ticket transfers. <a href="/profile/transfers">View transfers</a></p>';

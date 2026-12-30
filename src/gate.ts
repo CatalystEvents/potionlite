@@ -246,7 +246,13 @@ async function admin(c: Context, event: Event) {
   const id = event.id;
   const action = c.form.get("action");
   if (c.req.method === "POST") {
-    if (action === "ticket" && !c.user.admin)
+    // As in the original, gate staff may create a free ticket with the gate admin password.
+    const password = c.config.GATE_ADMIN_PASSWORD;
+    if (
+      action === "ticket" &&
+      !c.user.admin &&
+      !(password && c.form.get("password") === password)
+    )
       return error(c, "Admin access required.", 403);
     if (action !== "ticket" && action !== "create" && action !== "paper")
       return error(c, "Unknown action.");
@@ -267,7 +273,8 @@ async function admin(c: Context, event: Event) {
     }
     return c.redirect(checkUrl(person.id, id));
   }
-  const types = c.user.admin
+  const mayCreate = c.user.admin || !!c.config.GATE_ADMIN_PASSWORD;
+  const types = mayCreate
     ? await c.q<{ id: number; name: string }>(
         "SELECT id,name FROM ticket_types WHERE event_id=? AND deleted_at IS NULL AND price=0 AND transferable=0 AND addon=0 ORDER BY name",
         id,
@@ -277,7 +284,7 @@ async function admin(c: Context, event: Event) {
     "Gate Admin",
     `<section class="card"><h2>Create New User</h2>${postForm(id, emailField + newUserFields + submit("create", "Create New User"))}</section>
  ${event.waiver ? `<section class="card"><h2>Sign Paper Waiver</h2><p>Confirm you have collected the signed paper waiver.</p>${postForm(id, emailField + submit("paper", "Record signed paper waiver"))}</section>` : ""}
- ${c.user.admin ? `<section class="card"><h2>Create Ticket</h2>${types.length ? postForm(id, emailField + `<label>Ticket Type<select class="block bg-zinc-800 p-2" required name="ticket_type">${types.map((t) => `<option value="${t.id}">${e(t.name)}</option>`).join("")}</select></label>` + submit("ticket", "Create Ticket")) : "No free, non-transferable admission tickets available."}</section>` : ""}`,
+ ${mayCreate ? `<section class="card"><h2>Create Ticket</h2>${types.length ? postForm(id, (c.user.admin ? "" : '<label>Admin Password<input type="password" name="password" required></label>') + emailField + `<label>Ticket Type<select class="block bg-zinc-800 p-2" required name="ticket_type">${types.map((t) => `<option value="${t.id}">${e(t.name)}</option>`).join("")}</select></label>` + submit("ticket", "Create Ticket")) : "No free, non-transferable admission tickets available."}</section>` : ""}`,
   );
 }
 

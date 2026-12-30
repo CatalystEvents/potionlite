@@ -289,6 +289,19 @@ async function save(ctx: Context, e: Event, id?: number) {
 }
 
 async function adjust(ctx: Context, e: Event) {
+  if (ctx.form.get("action") === "delete") {
+    const ids = ctx.form.getAll("delete").map(Number);
+    if (!ids.length || !ids.every((n) => Number.isSafeInteger(n) && n > 0))
+      return error(ctx, "Select at least one project.");
+    await ctx.q(
+      "UPDATE art_projects SET deleted_at=?,updated_at=? WHERE event_id=? AND deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))",
+      ctx.now,
+      ctx.now,
+      e.id,
+      JSON.stringify(ids),
+    );
+    return ctx.redirect(base);
+  }
   const changes = [];
   for (const [key, value] of ctx.form) {
     const match = /^committee_(\d+)$/.exec(key);
@@ -317,7 +330,7 @@ function listing(projects: Project[], locked: boolean, trash: boolean) {
     .map(
       (
         p,
-      ) => `<tr><td data-label="Project"><a href="${base}/${p.id}">${h(p.name)}</a><br>${h(p.artist_name)} ${link(p.budget_link, "Budget")}</td>
+      ) => `<tr><td data-label="Project">${edit ? `<input type="checkbox" name="delete" value="${p.id}" aria-label="Select ${h(p.name)}"> ` : ""}<a href="${base}/${p.id}">${h(p.name)}</a><br>${h(p.artist_name)} ${link(p.budget_link, "Budget")}</td>
  <td data-label="Requested">$${p.min_funding}–$${p.max_funding}</td><td data-label="Votes">${p.total_votes}</td><td data-label="Community">$${p.total_funding - p.committee_funding}</td>
  <td data-label="Committee ($)">${edit ? `<input aria-label="Committee funding for ${h(p.name)}" name="committee_${p.id}" type="number" min="0" required value="${p.committee_funding}">` : p.committee_funding}</td>
  <td data-label="Funding">$${p.total_funding}<br>${funding(p)}</td><td data-label="Status">${edit ? statusSelect("status_" + p.id, p.project_status) : statuses[p.project_status]}</td></tr>`,
@@ -327,7 +340,7 @@ function listing(projects: Project[], locked: boolean, trash: boolean) {
  ${
    rows
      ? `<form method="post" action="${base}/bulk-adjustments"><div class="table-wrap"><table><thead><tr><th>Project</th><th>Requested</th><th>Votes</th><th>Community</th><th>Committee ($)</th><th>Funding</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
- <p class="my-4">Total funding $${projects.reduce((sum, p) => sum + p.total_funding, 0)}</p>${edit ? '<button class="primary">Save Adjustments</button>' : ""}</form>`
+ <p class="my-4">Total funding $${projects.reduce((sum, p) => sum + p.total_funding, 0)}</p>${edit ? '<button class="primary" name="action" value="adjust">Save Adjustments</button> <button name="action" value="delete" formnovalidate data-confirm="Delete the selected projects?">Delete selected</button>' : ""}</form>`
      : "<p>No art projects.</p>"
  }`;
 }

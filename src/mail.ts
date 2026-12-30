@@ -33,7 +33,7 @@ export async function flushMail(config: Config, q: Query) {
             text: `${m.body}\n\n${config.ORG_NAME}\n${config.APP_URL}`,
           })),
         ),
-        redirect: "error",
+        redirect: "manual",
       });
       ok = response.ok;
     } catch {}

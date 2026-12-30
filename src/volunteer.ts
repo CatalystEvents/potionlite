@@ -342,6 +342,34 @@ async function saveShift(c: Context, positions: Position[], id: number) {
     : invalid(c, "Check the shift, capacity and existing volunteer schedules.");
 }
 
+/** Drop a shift on another calendar day, keeping its local start time and length. */
+async function moveShift(c: Context, positions: Position[], id: number) {
+  const day = c.form.get("date") ?? "";
+  const [s] = await c.q<{
+    shift_type_id: number;
+    starts_at: string;
+    ends_at: string;
+    num_spots: number;
+    multiplier: number;
+  }>(
+    "SELECT * FROM volunteer_shifts WHERE id=? AND event_id=?",
+    id,
+    c.user.event_id,
+  );
+  if (!s) return missing(c);
+  if (!validDate(day)) return invalid(c, "Choose a day.");
+  const utc = (v: string) => Date.parse(v.replace(" ", "T") + "Z");
+  c.form.set("shift_type_id", String(s.shift_type_id));
+  c.form.set("starts_at", day + "T" + toLocal(s.starts_at, zone(c)).slice(11));
+  c.form.set("length", String((utc(s.ends_at) - utc(s.starts_at)) / 60000));
+  c.form.set("num_spots", String(s.num_spots));
+  c.form.set("multiplier", String(s.multiplier));
+  const result = await saveShift(c, positions, id);
+  return result.status === 302
+    ? c.redirect("/admin/calendar?date=" + day)
+    : result;
+}
+
 async function deleteShift(
   q: Context["q"],
   quiet: boolean,
@@ -521,7 +549,7 @@ export async function volunteer(c: Context): Promise<Response> {
     return signupPage(c);
 
   const match = path.match(
-    /^\/admin\/(teams|shift-types|shifts|calendar)(?:\/(\d+)(?:\/(delete|signup|cancel|volunteers|volunteers\.csv|import))?)?$/,
+    /^\/admin\/(teams|shift-types|shifts|calendar)(?:\/(\d+)(?:\/(delete|signup|cancel|move|volunteers|volunteers\.csv|import))?)?$/,
   );
   if (!match) return missing(c);
   const [, section, record, action] = match,
@@ -578,6 +606,8 @@ export async function volunteer(c: Context): Promise<Response> {
         ? redirect(base)
         : invalid(c, "Remove dependent shifts or shift types first.");
     }
+    if (action === "move")
+      return section === "shifts" ? moveShift(c, positions, id) : missing(c);
     if (action)
       return section === "shifts" ? roster(c, id, action, true) : missing(c);
     if (section === "shifts" || section === "calendar")
@@ -889,18 +919,25 @@ function monthGrid(
     for (let i = 0; i < 7; i++) {
       const key = date.toISOString().slice(0, 10);
       const day = date.getUTCDate();
-      html += "<td>";
+      html +=
+        writable && date.getUTCMonth() === month.getUTCMonth()
+          ? `<td data-day="${key}">`
+          : "<td>";
       if (date.getUTCMonth() === month.getUTCMonth()) {
         html += writable
           ? `<a aria-label="Add shift on ${key}" class="day" href="${prefix}${key}&amp;new=1#new-shift">${day} <span>+</span></a>`
           : `<span class="day">${day}</span>`;
         for (const s of byDate.get(key) || [])
-          html += `<a class="shift" href="/admin/shifts/${s.id}">${h(toLocal(s.starts_at, tz).slice(11))} ${h(s.role)} <small>${s.filled}/${s.num_spots}</small></a>`;
+          html += `<a class="shift" ${writable ? `draggable="true" data-shift="${s.id}"` : ""} href="/admin/shifts/${s.id}">${h(toLocal(s.starts_at, tz).slice(11))} ${h(s.role)} <small>${s.filled}/${s.num_spots}</small></a>`;
       }
       html += "</td>";
       date.setUTCDate(day + 1);
     }
     html += "</tr>";
   } while (date.getUTCMonth() === month.getUTCMonth());
-  return html + "</tbody></table></div>";
+  html += "</tbody></table></div>";
+  if (writable)
+    html +=
+      '<p class="muted">Drag a shift to another day to move it, or open it to change its time and length.</p><form method="post" id="move-shift" hidden><input name="date"><input type="checkbox" name="quiet"></form>';
+  return html;
 }

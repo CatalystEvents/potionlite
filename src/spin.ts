@@ -22,6 +22,9 @@ addEventListener("fetch", (event) => {
         DEFAULT_EVENT_ID: Variables.get("default_event_id")!,
         RESEND_API_KEY: optional("resend_api_key"),
         APP_KEY: optional("app_key"),
+        TICKETBREW_URL: optional("ticketbrew_url"),
+        TICKETBREW_SECRET: optional("ticketbrew_secret"),
+        GATE_ADMIN_PASSWORD: optional("gate_admin_password"),
       },
       async <T>(sql: string, ...args: (string | number)[]) =>
         db.execute(sql, args).rows.map((row) =>

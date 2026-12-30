@@ -76,3 +76,23 @@ document.querySelectorAll("textarea[data-rich]").forEach((source) => {
   source.closest("label").after(box);
   source.hidden = true;
 });
+// Move a shift by dragging it to another day on the calendar.
+document.querySelectorAll("[data-shift]").forEach((shift) => {
+  shift.addEventListener("dragstart", (event) => {
+    event.dataTransfer.setData("text/plain", shift.dataset.shift);
+  });
+});
+document.querySelectorAll("[data-day]").forEach((day) => {
+  day.addEventListener("dragover", (event) => event.preventDefault());
+  day.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const id = event.dataTransfer.getData("text/plain");
+    const form = document.getElementById("move-shift");
+    if (!/^\d+$/.test(id) || !form || day.querySelector('[data-shift="' + id + '"]')) return;
+    if (!confirm("Move this shift to " + day.dataset.day + "?")) return;
+    form.action = "/admin/shifts/" + id + "/move";
+    form.elements.date.value = day.dataset.day;
+    form.elements.quiet.checked = !confirm("Notify the volunteers on this shift? Choose Cancel to move it quietly.");
+    form.submit();
+  });
+});

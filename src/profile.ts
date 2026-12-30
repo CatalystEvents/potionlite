@@ -1,6 +1,6 @@
 import type { Context } from "./context";
 import type { Query } from "./db";
-import { escape as e, links, richText, type Item } from "./views";
+import { escape as e, links, richText, ticketing, type Item } from "./views";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import qrcode from "qrcode-generator";
@@ -138,17 +138,38 @@ async function tickets(c: Context, event: Event) {
       "image/svg+xml",
     );
   }
+  const selling = ticketing(c.config);
   function link(t: Ticket) {
+    const kind = t.kind === "purchasedTicket" ? "purchased" : "reserved";
     return t.can_send
-      ? `<a href="${transfers}?${t.kind === "purchasedTicket" ? "purchased" : "reserved"}=${t.id}">Transfer</a>`
+      ? `<a href="${selling ? "/tickets/transfer" : transfers}?${kind}=${t.id}">Transfer</a>`
       : "";
   }
+  const [{ open: onSale }] = await q<{ open: number }>(
+    `SELECT EXISTS(SELECT 1 FROM events WHERE id=? AND active=1 AND tickets_locked=0 AND lockdown=0 AND end_date>date(?))
+ AND NOT EXISTS(SELECT 1 FROM settings WHERE lockdown=1) open`,
+    user.event_id,
+    now,
+  );
   let body =
     purchased.length && event.end_date > now.slice(0, 10)
       ? needsWaiver
         ? `<p><a href="${waivers}">Sign the waiver</a> to view your QR code.</p>`
         : "<p>Save your QR code before you travel in case you lose cell service. Bring your photo ID.</p>"
       : "";
+  const bought = Number(new URL(c.req.url).searchParams.get("order"));
+  if (bought) {
+    const [order] = await q<{ content: string | null }>(
+      `SELECT p.content FROM orders o LEFT JOIN page_contents p ON p.event_id=o.event_id AND p.page='checkout-complete'
+ WHERE o.id=? AND o.user_id=?`,
+      bought,
+      user.id,
+    );
+    if (order)
+      body = `<p class="alert" role="status">Thank you! Order #${bought} is complete and your tickets are below.</p><div class="prose prose-invert">${richText(order.content)}</div>${body}`;
+  }
+  if (selling && onSale)
+    body += '<p><a class="button" href="/tickets/buy">Purchase Tickets</a></p>';
   body += table(
     "Your Purchased Tickets",
     ["Ticket", "Purchase Date", "Price", "Actions"],
@@ -170,14 +191,95 @@ async function tickets(c: Context, event: Event) {
         label(t),
         when(t.expiration_date),
         money(t.price),
-        link(t),
+        (selling && onSale
+          ? `<a href="/tickets/buy?reserved=${t.id}">Purchase</a> `
+          : "") + link(t),
       ]),
     );
-  return page(c, body);
+  return page(c, body + (await ticketingHelp(c)));
+}
+/** The original's "How does ticketing work?" summary. */
+async function ticketingHelp(c: Context) {
+  const [event] = await c.q<{ name: string; tickets_per_sale: number }>(
+    "SELECT name,tickets_per_sale FROM events WHERE id=?",
+    c.user.event_id,
+  );
+  return `<details class="card prose prose-invert"><summary>How does ticketing work?</summary>
+<p>Everyone who attends ${e(event.name)} needs their own account and their own ticket. Sign up with your legal name and birthday as shown on your government ID; only gate staff and event leadership see them.</p>
+<ul><li>You can buy up to ${event.tickets_per_sale} tickets at a time and transfer extras to other people by email address. They create an account and accept the transfer.</li>
+<li>A printed QR code from your account will not work for someone else. Transfer the ticket instead.</li>
+<li>Tickets are non-refundable, and may not be resold above face value.</li>
+<li>Reserved tickets are set aside for you and expire on a set date. A transferable one still has to be bought by whoever receives it.</li>
+<li>Each child aged 12 or under needs a child ticket and an accompanying parent or guardian. Ages 13 to 17 need an adult ticket in the account of the adult bringing them.</li></ul>
+<p>Missing a reserved ticket? <a href="mailto:${e(c.config.MAIL_FROM)}">Contact us</a>.</p></details>`;
 }
 function label(t: Ticket) {
   return `${e(t.name)} (#${t.id})${t.addon ? " · Add-on" : ""}`;
 }
+export const transferInput =
+  "Choose tickets and enter another attendee’s email address.";
+/** Tickets this person may send to someone else right now. */
+export function transferable(
+  q: Query,
+  now: string,
+  event: number,
+  user: number,
+) {
+  return q<Ticket>(
+    inventory +
+      " SELECT * FROM inventory WHERE user_id=? AND can_send AND pending=0 ORDER BY kind,id",
+    now,
+    event,
+    user,
+  );
+}
+/**
+ * Offer tickets to an email address. Returns null when the input is invalid, and no rows
+ * when a ticket is no longer eligible.
+ */
+export async function sendTransfer(
+  q: Query,
+  now: string,
+  user: { id: number; email: string; event_id: number },
+  recipient: string,
+  items: { kind: string; id: number }[],
+) {
+  const email = recipient.trim().toLowerCase();
+  if (
+    !items.length ||
+    items.length > 100 ||
+    items.some(
+      (i) =>
+        !["purchasedTicket", "reservedTicket"].includes(i.kind) ||
+        !Number.isSafeInteger(i.id) ||
+        i.id < 1,
+    ) ||
+    email === user.email.toLowerCase() ||
+    email.length > 255 ||
+    !/^\S+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    email.split("@").length !== 2
+  )
+    return null;
+  return q<{ id: number }>(
+    inventory +
+      `, selected AS (SELECT DISTINCT value->>'$.kind' kind,value->>'$.id' id FROM json_each(?))
+ INSERT INTO ticket_transfers(sender_user_id,recipient_email,recipient_user_id,created_at,items_json)
+ SELECT ?,?,(SELECT id FROM users WHERE email=? AND deleted_at IS NULL),?,?
+ WHERE (SELECT count(*) FROM inventory JOIN selected USING(kind,id) WHERE user_id=? AND can_send AND pending=0)=?
+ RETURNING id`,
+    now,
+    user.event_id,
+    JSON.stringify(items),
+    user.id,
+    email,
+    email,
+    now,
+    JSON.stringify(items),
+    user.id,
+    items.length,
+  );
+}
+
 async function changeTransfer(c: Context) {
   const { user, q, now, form } = c;
   const action = form.get("action");
@@ -186,40 +288,17 @@ async function changeTransfer(c: Context) {
     return error(c, "Invalid transfer.");
   let changed;
   if (action === "send") {
-    const email = form.get("recipient_email")?.trim().toLowerCase() ?? "";
     const items = ["purchased", "reserved"].flatMap((key) =>
       form.getAll(key).map((id) => ({ kind: key + "Ticket", id: Number(id) })),
     );
-    if (
-      !items.length ||
-      items.some((i) => !Number.isSafeInteger(i.id) || i.id < 1) ||
-      email === user.email.toLowerCase() ||
-      email.length > 255 ||
-      !/^\S+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      email.split("@").length !== 2
-    )
-      return error(
-        c,
-        "Choose tickets and enter another attendee’s email address.",
-      );
-    changed = await q(
-      inventory +
-        `, selected AS (SELECT DISTINCT value->>'$.kind' kind,value->>'$.id' id FROM json_each(?))
- INSERT INTO ticket_transfers(sender_user_id,recipient_email,recipient_user_id,created_at,items_json)
- SELECT ?,?,(SELECT id FROM users WHERE email=? AND deleted_at IS NULL),?,?
- WHERE (SELECT count(*) FROM inventory JOIN selected USING(kind,id) WHERE user_id=? AND can_send AND pending=0)=?
- RETURNING id`,
+    changed = await sendTransfer(
+      q,
       now,
-      user.event_id,
-      JSON.stringify(items),
-      user.id,
-      email,
-      email,
-      now,
-      JSON.stringify(items),
-      user.id,
-      items.length,
+      user,
+      form.get("recipient_email") ?? "",
+      items,
     );
+    if (!changed) return error(c, transferInput);
   } else if (action === "accept") {
     // Require every item to still qualify. A stale item invalidates the entire transfer.
     changed = await q(
@@ -290,15 +369,12 @@ async function transferList(c: Context, event: Event) {
     event.active && !event.lockdown && event.end_date > now.slice(0, 10);
   let body = "";
   if (open) {
-    const options = await q<Ticket>(
-      inventory +
-        " SELECT * FROM inventory WHERE user_id=? AND can_send AND pending=0 ORDER BY kind,id",
-      now,
-      user.event_id,
-      user.id,
-    );
+    const options = await transferable(q, now, user.event_id, user.id);
     const params = new URL(c.req.url).searchParams;
-    if (options.length)
+    if (options.length && ticketing(c.config))
+      body +=
+        '<p><a class="button" href="/tickets/transfer">Start a new Ticket Transfer</a></p>';
+    else if (options.length)
       body += `<form class="card" method="post"><h2>Start a new Ticket Transfer</h2>
  <label>Recipient email <input type="email" required maxlength="255" name="recipient_email"></label>
  <fieldset><legend>Choose tickets</legend>${options
@@ -308,7 +384,7 @@ async function transferList(c: Context, event: Event) {
    })
    .join(
      "",
-   )}</fieldset><p>Check the email carefully. Tell the recipient to open Ticket Transfers. You can cancel until they accept.</p>
+   )}</fieldset><p><strong>Ticket transfers cannot be undone once accepted.</strong> Check the email carefully. If you are selling a ticket to a stranger, receive payment before sending it. You can cancel until they accept.</p>
  <button name="action" value="send">Send transfer</button></form>`;
   } else body += "<p>Transfers are closed for this event.</p>";
   return page(
@@ -458,7 +534,7 @@ async function waiverPage(c: Context, event: Event) {
       user.id,
     );
     return rows.length
-      ? c.redirect(waivers)
+      ? c.redirect(form.get("next") === "buy" ? "/tickets/buy" : waivers)
       : error(c, "Waiver changed or already signed.", 409);
   }
   const records = await signed(c);

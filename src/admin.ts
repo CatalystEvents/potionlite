@@ -22,6 +22,8 @@ import {
 } from "./admin-ui";
 import { passwordHash } from "./auth";
 import type { Context } from "./context";
+import { refundHandOff, stripeHandOff } from "./ticketing";
+import { ticketing } from "./views";
 import { parseCsv } from "./csv";
 import { show, toLocal, toUtc, validDate, validZone } from "./time";
 import { escape as e, richText } from "./views";
@@ -38,6 +40,9 @@ const roleNames: Record<string, string> = {
 };
 const pages = [
   ["app-dashboard", "Home Page"],
+  ["ticket-purchase", "Ticket Purchase Page"],
+  ["checkout", "Checkout"],
+  ["checkout-complete", "Checkout Complete"],
   ["art-grant-voting", "Art Grant Voting"],
 ] as const;
 
@@ -151,6 +156,11 @@ const lists: Record<string, Listing> = {
       ["email", "Send message"],
       ["delete", "Delete", "Delete the selected users?"],
       ["restore", "Restore"],
+      [
+        "purge",
+        "Delete permanently",
+        "Permanently delete these users? This cannot be undone.",
+      ],
     ],
     bulkFields:
       '<details><summary>Message</summary><label>Subject<input name="subject" maxlength="200"></label><label>Content<textarea name="content" rows="4"></textarea></label></details>',
@@ -166,6 +176,11 @@ const lists: Record<string, Listing> = {
     deleted: "p.deleted_at",
     search: ["u.email", "u.name", "u.preferred_name", "t.name"],
     order: "p.id DESC",
+    bulk: [
+      ["delete", "Void", "Void the selected tickets? No money is returned."],
+      ["restore", "Restore"],
+      ["purge", "Delete permanently", "Permanently delete these tickets?"],
+    ],
     columns: [
       [
         "ID",
@@ -276,6 +291,7 @@ const lists: Record<string, Listing> = {
     user: "o.user_id=?",
     search: ["cast(o.id as text)", "u.email", "u.name", "u.preferred_name"],
     order: "o.id DESC",
+    bulk: [["delete", "Delete", "Delete the selected orders?"]],
     columns: [
       ["ID", (r) => link("/admin/orders/" + r.id, "#" + r.id), "o.id"],
       ["User", (r) => person(r.user_id, r.display, "orders"), "display"],
@@ -296,6 +312,8 @@ const lists: Record<string, Listing> = {
   },
   carts: {
     path: "/admin/carts",
+    bulk: [["delete", "Delete", "Delete the selected carts?"]],
+    selectable: (r) => r.state === "Expired" && !r.order_id,
     id: "c.id",
     select: `c.*,v.name event,${userName("u")} display,${cartStatus} state,
  (SELECT sum(quantity) FROM cart_items WHERE cart_id=c.id) quantity,o.id order_id`,
@@ -401,7 +419,8 @@ const scans: Listing = {
   ],
 };
 const waivers: Listing = {
-  path: "/admin/events",
+  path: "/admin/waivers",
+  bulk: [["delete", "Delete", "Delete the selected signed waivers?"]],
   id: "w.id",
   select: `w.*,v.name event,u.email,${userName("u")} display`,
   from: "signed_waivers w JOIN events v ON v.id=w.event_id JOIN users u ON u.id=w.user_id",
@@ -617,6 +636,16 @@ async function dashboard(c: Context) {
         money(sum((o) => o.total - (o.tax ?? 0) - (o.fees ?? 0))),
       ],
       ["Tickets Sold", String(sum((o) => o.quantity))],
+      [
+        "Active Carts",
+        String(
+          (
+            await c.q<{ carts: number }>(
+              `SELECT count(*) carts FROM carts c WHERE ${cartStatus}='Active'`,
+            )
+          )[0].carts,
+        ),
+      ],
     ]);
     const buckets = new Map<string, number>();
     if (hourly)
@@ -1061,7 +1090,7 @@ async function events(c: Context, id: number, tab: string) {
                 )
               : "")) +
         "<h2>Signed waivers</h2>" +
-        (await listing(c, waivers, { event: id })),
+        (await listing(c, waivers, { event: id }, undefined, !!c.user.admin)),
     );
   }
   if (tab === "content") {
@@ -1201,6 +1230,7 @@ export const references: Record<string, [table: string, column: string][]> = {
     ["gate_searches", "event_id"],
     ["art_projects", "event_id"],
     ["art_ballots", "event_id"],
+    ["handoffs", "event_id"],
   ],
   ticket_types: [
     ["reserved_tickets", "ticket_type_id"],
@@ -1230,6 +1260,7 @@ export const references: Record<string, [table: string, column: string][]> = {
     ["art_projects", "user_id"],
     ["art_ballots", "user_id"],
     ["project_user_votes", "user_id"],
+    ["handoffs", "user_id"],
   ],
 };
 async function purge(
@@ -1240,7 +1271,12 @@ async function purge(
 ) {
   if (!c.user.admin) return c.render("Forbidden", "", 403);
   // Clear disposable records first, but only once nothing important refers to the row.
-  const disposable = ["notifications", "gate_searches", "page_contents"];
+  const disposable = [
+    "notifications",
+    "gate_searches",
+    "page_contents",
+    "handoffs",
+  ];
   const free = (skip: string[]) =>
     references[table]
       .filter(([t]) => !skip.includes(t))
@@ -1415,7 +1451,7 @@ async function ticketTypes(c: Context, id: number, tab: string) {
           type: "number",
           value: t?.quantity ?? 0,
           attrs: 'required min="0"',
-          help: "0 is unlimited.",
+          help: "0 is unlimited, for reservations only. Unlimited tickets are not sold to the public.",
         },
         {
           name: "max_per_user",
@@ -1505,7 +1541,7 @@ async function reserve(c: Context, rows: Reservation[]) {
     "FROM reserved_tickets r JOIN ticket_types t ON t.id=r.ticket_type_id JOIN events v ON v.id=t.event_id WHERE r.id IN (SELECT value FROM json_each(?))";
   await c.q(
     `INSERT INTO notifications(user_id,title,body,created_at)
- SELECT r.user_id,'You have reserved tickets',${body}||'See My Profile for details.',? ${from} AND r.user_id IS NOT NULL GROUP BY r.user_id,t.id,r.note`,
+ SELECT r.user_id,'You have reserved tickets',${body}||'Open Purchase Tickets or My Tickets to claim them before they expire.',? ${from} AND r.user_id IS NOT NULL GROUP BY r.user_id,t.id,r.note`,
     c.now,
     ids,
   );
@@ -1866,12 +1902,39 @@ const reservationForm = (
 
 // ------------------------------------------------- Tickets, transfers, sales
 async function purchasedTickets(c: Context, id: number, tab: string) {
-  if (c.req.method === "POST" || tab) return missing(c);
   const l = lists["purchased-tickets"];
+  if (c.req.method === "POST") {
+    const action = c.form.get("action") ?? "",
+      ids = tab === "bulk" && !id ? picked(c) : id && !tab ? `[${id}]` : null;
+    if (!c.user.admin) return c.render("Forbidden", "", 403);
+    if (!["delete", "restore", "purge"].includes(action)) return missing(c);
+    if (!ids) return invalid(c, "Select at least one ticket.");
+    // Tickets which appear on an order or a transfer stay on record.
+    const rows = await c.q(
+      action === "purge"
+        ? `DELETE FROM purchased_tickets WHERE ${inIds} AND deleted_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM order_tickets WHERE ticket_id=purchased_tickets.id)
+ AND NOT EXISTS(SELECT 1 FROM ticket_transfer_items WHERE ticket_type='purchasedTicket' AND ticket_id=purchased_tickets.id)
+ AND NOT EXISTS(SELECT 1 FROM gate_transfers WHERE ticket_id=purchased_tickets.id) RETURNING id`
+        : `UPDATE purchased_tickets SET deleted_at=${action === "delete" ? "datetime('now')" : "NULL"} WHERE ${inIds} AND deleted_at IS ${action === "delete" ? "" : "NOT "}NULL RETURNING id`,
+      ids,
+    );
+    if (!rows.length)
+      return invalid(
+        c,
+        action === "purge"
+          ? "Only a voided ticket with no order or transfer history can be deleted permanently."
+          : "Nothing to change. The ticket may already be in that state.",
+        409,
+      );
+    c.changes = { ids, action };
+    return saved(c, id ? `${l.path}/${id}` : l.path);
+  }
+  if (tab) return missing(c);
   if (!id)
     return c.render(
       "Purchased Tickets",
-      await listing(c, l, { event: c.user.event_id }),
+      await listing(c, l, { event: c.user.event_id }, undefined, false),
     );
   const [p] = await c.q<Row>(
     `SELECT ${l.select},p.id FROM ${l.from} WHERE p.id=?`,
@@ -1899,7 +1962,26 @@ async function purchasedTickets(c: Context, id: number, tab: string) {
           : "",
       ],
       ["Status", p.deleted_at ? "Voided" : "Valid"],
-    ]),
+    ]) +
+      (c.user.admin
+        ? actions(
+            p.deleted_at
+              ? button(`${l.path}/${id}`, "restore", "Restore", "", "") +
+                  button(
+                    `${l.path}/${id}`,
+                    "purge",
+                    "Delete permanently",
+                    "Permanently delete this ticket?",
+                  )
+              : button(
+                  `${l.path}/${id}`,
+                  "delete",
+                  "Void ticket",
+                  "Void this ticket? Its holder will no longer be admitted with it. No money is returned.",
+                ),
+          )
+        : "") +
+      (await history(c, "purchased-tickets", id)),
   );
 }
 async function transfers(c: Context, id: number, tab: string) {
@@ -1978,6 +2060,22 @@ async function transfers(c: Context, id: number, tab: string) {
 async function orders(c: Context, id: number, tab: string) {
   const l = lists.orders,
     post = c.req.method === "POST";
+  if (!id && post && tab === "bulk") {
+    const ids = picked(c);
+    if (c.form.get("action") !== "delete" || !c.user.admin) return missing(c);
+    if (!ids) return invalid(c, "Select at least one order.");
+    // Deleting an order which still holds money would lose the record needed to refund it.
+    const gone = `SELECT id FROM orders WHERE ${inIds} AND (refunded=1 OR total=0)`;
+    await c.q(`DELETE FROM order_tickets WHERE order_id IN (${gone})`, ids);
+    const rows = await c.q(
+      `DELETE FROM orders WHERE id IN (${gone}) RETURNING id`,
+      ids,
+    );
+    if (!rows.length)
+      return invalid(c, "Refund a paid order before deleting it.", 409);
+    c.changes = { ids };
+    return saved(c, l.path);
+  }
   if (tab || (!id && post)) return missing(c);
   if (!id) {
     const params = new URL(c.req.url).searchParams,
@@ -2021,7 +2119,7 @@ async function orders(c: Context, id: number, tab: string) {
     };
     return c.render(
       "Orders",
-      await listing(c, l, all ? {} : { event: c.user.event_id }, filter),
+      await listing(c, l, all ? {} : { event: c.user.event_id }, filter, false),
     );
   }
   const [o] = await c.q<Row>(
@@ -2040,13 +2138,22 @@ async function orders(c: Context, id: number, tab: string) {
     ? "This order has already been refunded."
     : moved.length
       ? `Every ticket must belong to the original buyer. ${moved.map((t) => "#" + t.id).join(", ")} now belong${moved.length === 1 ? "s" : ""} to someone else.`
-      : paid
-        ? "This portal does not handle money. Refund this order where the ticket was sold."
-        : "";
+      : paid && !o.stripe_payment_intent_id
+        ? "This order has no payment on record to refund."
+        : paid && !ticketing(c.config)
+          ? "The ticket service is not connected, so this portal cannot return money."
+          : "";
   const url = l.path + "/" + id;
   if (post) {
-    if (c.form.get("action") !== "refund") return missing(c);
-    if (blocked) return invalid(c, blocked, 409);
+    const action = c.form.get("action");
+    if (blocked && (action === "refund" || action === "start-refund"))
+      return invalid(c, blocked, 409);
+    // Money is returned by the ticket service, which reports back when it has.
+    if (paid && action === "start-refund") {
+      c.changes = { refund_started: true, total: o.total };
+      return refundHandOff(c, id);
+    }
+    if (paid || action !== "refund") return missing(c);
     await c.q("UPDATE orders SET refunded=1 WHERE id=? AND refunded=0", id);
     c.changes = { refunded: [0, 1], total: o.total };
     return saved(c, url);
@@ -2082,7 +2189,7 @@ async function orders(c: Context, id: number, tab: string) {
           : actions(
               button(
                 url,
-                "refund",
+                paid ? "start-refund" : "refund",
                 "Refund order",
                 "Refund this order and return its tickets to the pool?",
               ),
@@ -2094,16 +2201,54 @@ async function orders(c: Context, id: number, tab: string) {
 async function carts(c: Context, id: number, tab: string) {
   const l = lists.carts,
     post = c.req.method === "POST";
+  if (!id && post && tab === "bulk") {
+    const ids = picked(c);
+    if (c.form.get("action") !== "delete" || !c.user.admin) return missing(c);
+    if (!ids) return invalid(c, "Select at least one cart.");
+    // A cart with an order, or with a payment still in progress, is a financial record.
+    const gone = `SELECT c.id FROM carts c WHERE c.id IN (SELECT value FROM json_each(?)) AND ${cartStatus}='Expired'
+ AND NOT EXISTS(SELECT 1 FROM orders WHERE cart_id=c.id) AND NOT EXISTS(SELECT 1 FROM purchased_tickets p JOIN cart_items i ON i.id=p.cart_item_id WHERE i.cart_id=c.id)`;
+    await c.q(`DELETE FROM cart_items WHERE cart_id IN (${gone})`, ids);
+    const rows = await c.q(
+      `DELETE FROM carts WHERE id IN (${gone}) RETURNING id`,
+      ids,
+    );
+    if (!rows.length)
+      return invalid(
+        c,
+        "Only expired carts without an order can be deleted.",
+        409,
+      );
+    c.changes = { ids };
+    return saved(c, l.path);
+  }
   if (tab || (!id && post)) return missing(c);
   if (!id)
-    return c.render("Carts", await listing(c, l, { event: c.user.event_id }));
+    return c.render(
+      "Carts",
+      await listing(c, l, { event: c.user.event_id }, undefined, false),
+    );
   const [cart] = await c.q<Row>(
     `SELECT ${l.select},c.id FROM ${l.from} WHERE c.id=?`,
     id,
   );
   if (!cart) return missing(c);
   const url = l.path + "/" + id;
-  if (post) return missing(c);
+  if (post) {
+    if (c.form.get("action") !== "complete" || !c.user.admin) return missing(c);
+    const [order] = await c.q<{ id: number }>(
+      `INSERT INTO orders(user_id,event_id,created_at,total,cart_id,stripe_checkout_id,tax,fees)
+ SELECT c.user_id,c.event_id,?,c.total,c.id,c.stripe_checkout_id,c.tax,c.fees FROM carts c
+ WHERE c.id=? AND ${cartStatus}='Expired' AND c.stripe_checkout_id IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM orders WHERE cart_id=c.id)
+ AND NOT EXISTS(SELECT 1 FROM cart_items i JOIN purchased_tickets p ON p.reserved_ticket_id=i.reserved_ticket_id WHERE i.cart_id=c.id) RETURNING id`,
+      c.now,
+      id,
+    );
+    if (!order) return invalid(c, "This cart cannot be completed.", 409);
+    c.changes = { order: order.id };
+    return saved(c, "/admin/orders/" + order.id);
+  }
   const items = await c.q<Row>(
     "SELECT i.*,t.name ticket,t.price current FROM cart_items i JOIN ticket_types t ON t.id=i.ticket_type_id WHERE i.cart_id=?",
     id,
@@ -2136,7 +2281,20 @@ async function carts(c: Context, id: number, tab: string) {
           String(i.quantity),
           money(i.price ?? i.current),
         ]),
-      ),
+      ) +
+      (c.user.admin &&
+      cart.state === "Expired" &&
+      cart.stripe_checkout_id &&
+      !cart.order_id
+        ? actions(
+            button(
+              url,
+              "complete",
+              "Complete cart",
+              "Issue these tickets and create an order WITHOUT requiring payment?",
+            ),
+          )
+        : ""),
   );
 }
 
@@ -2153,6 +2311,7 @@ const userTabs = [
   ["shifts", "Shifts"],
   ["scans", "Gate Scans"],
   ["audits", "Audit Log"],
+  ["stripe", "Stripe Data"],
 ] as const;
 const userLists: Record<string, Listing> = {
   waivers,
@@ -2317,6 +2476,21 @@ async function users(c: Context, id: number, tab: string) {
           ids,
         );
         c.changes = { ids, subject: get("subject") };
+      } else if (action === "purge") {
+        for (const person of JSON.parse(ids) as number[])
+          if (person !== c.user.id) await purge(c, "users", person, base);
+        c.changes = { ids };
+        const [left] = await c.q(
+          `SELECT 1 FROM users WHERE ${inIds} AND id<>?`,
+          ids,
+          c.user.id,
+        );
+        if (left)
+          return invalid(
+            c,
+            "Some users were kept. Delete them first; users with history can only be hidden.",
+            409,
+          );
       } else if (action === "delete" || action === "restore") {
         await c.q(
           `UPDATE users SET deleted_at=${action === "delete" ? "datetime('now')" : "NULL"} WHERE ${inIds} AND id<>?`,
@@ -2410,8 +2584,11 @@ async function users(c: Context, id: number, tab: string) {
   const url = `${base}/${id}`;
   const available = userTabs.filter(
     ([key]) =>
-      c.user.admin ||
-      !["edit", "carts", "shifts", "scans", "audits"].includes(key),
+      (c.user.admin ||
+        !["edit", "carts", "shifts", "scans", "audits", "stripe"].includes(
+          key,
+        )) &&
+      (key !== "stripe" || ticketing(c.config)),
   );
   if (!available.some(([key]) => key === tab)) return missing(c);
   const nav = tabs(
@@ -2429,6 +2606,7 @@ async function users(c: Context, id: number, tab: string) {
       ? saved(c, url)
       : invalid(c, "Another account uses this email address.", 409);
   }
+  if (tab === "stripe") return post ? missing(c) : stripeHandOff(c, id);
   if (tab) {
     if (post) return missing(c);
     let give = "";
@@ -2454,7 +2632,9 @@ async function users(c: Context, id: number, tab: string) {
           tab === "reserved" ? { ...l, bulkFields: l.bulkFields + extra } : l,
           { user: id },
           undefined,
-          tab === "reserved" && allowed(c.user, "reserved-tickets", true),
+          tab === "reserved"
+            ? allowed(c.user, "reserved-tickets", true)
+            : !!c.user.admin,
         )) +
         (tab === "audits" ? undo : ""),
     );
@@ -2678,10 +2858,22 @@ async function audits(c: Context, id: number, tab: string) {
   return c.render("Audit Log", (await listing(c, lists.audits, {})) + undo);
 }
 
+async function signedWaivers(c: Context, id: number, tab: string) {
+  if (c.req.method !== "POST" || id || tab !== "bulk" || !c.user.admin)
+    return missing(c);
+  const ids = picked(c);
+  if (c.form.get("action") !== "delete") return missing(c);
+  if (!ids) return invalid(c, "Select at least one signed waiver.");
+  await c.q(`DELETE FROM signed_waivers WHERE ${inIds}`, ids);
+  c.changes = { ids };
+  return saved(c, "/admin/events");
+}
+
 const sections: Record<
   string,
   (c: Context, id: number, tab: string) => Promise<Response>
 > = {
+  waivers: signedWaivers,
   events,
   users,
   orders,
