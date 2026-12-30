@@ -23,7 +23,6 @@ import {
 import { passwordHash } from "./auth";
 import type { Context } from "./context";
 import { parseCsv } from "./csv";
-import { stripeApi } from "./shop";
 import { show, toLocal, toUtc, validDate, validZone } from "./time";
 import { escape as e, richText } from "./views";
 
@@ -39,9 +38,6 @@ const roleNames: Record<string, string> = {
 };
 const pages = [
   ["app-dashboard", "Home Page"],
-  ["ticket-purchase", "Ticket Purchase Page"],
-  ["checkout", "Checkout"],
-  ["checkout-complete", "Checkout Complete"],
   ["art-grant-voting", "Art Grant Voting"],
 ] as const;
 
@@ -613,9 +609,6 @@ async function dashboard(c: Context) {
       `SELECT o.created_at,o.total,o.tax,o.fees,(SELECT count(*) FROM order_tickets WHERE order_id=o.id) quantity FROM orders o WHERE ${where} ORDER BY o.created_at`,
       ...args,
     );
-    const [{ carts }] = await c.q<{ carts: number }>(
-      `SELECT count(*) carts FROM carts c WHERE ${cartStatus}='Active'`,
-    );
     const sum = (f: (o: Row) => number) => orders.reduce((n, o) => n + f(o), 0);
     html += stats([
       ["Total Revenue", money(sum((o) => o.total))],
@@ -624,7 +617,6 @@ async function dashboard(c: Context) {
         money(sum((o) => o.total - (o.tax ?? 0) - (o.fees ?? 0))),
       ],
       ["Tickets Sold", String(sum((o) => o.quantity))],
-      ["Active Carts", String(carts)],
     ]);
     const buckets = new Map<string, number>();
     if (hourly)
@@ -1423,7 +1415,7 @@ async function ticketTypes(c: Context, id: number, tab: string) {
           type: "number",
           value: t?.quantity ?? 0,
           attrs: 'required min="0"',
-          help: "0 is unlimited. Unlimited tickets are not shown on the purchase page.",
+          help: "0 is unlimited.",
         },
         {
           name: "max_per_user",
@@ -1444,7 +1436,7 @@ async function ticketTypes(c: Context, id: number, tab: string) {
           label: "Public",
           type: "checkbox",
           value: t?.active,
-          help: "Public tickets appear on the purchase page. Private tickets are for reservations only.",
+          help: "Private tickets are for reservations only.",
         },
         {
           name: "transferable",
@@ -1513,7 +1505,7 @@ async function reserve(c: Context, rows: Reservation[]) {
     "FROM reserved_tickets r JOIN ticket_types t ON t.id=r.ticket_type_id JOIN events v ON v.id=t.event_id WHERE r.id IN (SELECT value FROM json_each(?))";
   await c.q(
     `INSERT INTO notifications(user_id,title,body,created_at)
- SELECT r.user_id,'You have reserved tickets',${body}||'Open Purchase Tickets to claim them before they expire.',? ${from} AND r.user_id IS NOT NULL GROUP BY r.user_id,t.id,r.note`,
+ SELECT r.user_id,'You have reserved tickets',${body}||'See My Profile for details.',? ${from} AND r.user_id IS NOT NULL GROUP BY r.user_id,t.id,r.note`,
     c.now,
     ids,
   );
@@ -2048,39 +2040,13 @@ async function orders(c: Context, id: number, tab: string) {
     ? "This order has already been refunded."
     : moved.length
       ? `Every ticket must belong to the original buyer. ${moved.map((t) => "#" + t.id).join(", ")} now belong${moved.length === 1 ? "s" : ""} to someone else.`
-      : paid && !o.stripe_payment_intent_id
-        ? "This order has no Stripe payment to refund."
-        : paid && !c.config.STRIPE_SECRET_KEY
-          ? "Stripe is not configured."
-          : "";
+      : paid
+        ? "This portal does not handle money. Refund this order where the ticket was sold."
+        : "";
   const url = l.path + "/" + id;
   if (post) {
     if (c.form.get("action") !== "refund") return missing(c);
     if (blocked) return invalid(c, blocked, 409);
-    if (paid) {
-      try {
-        const refund = await stripeApi<{ status: string }>(
-          c.config,
-          "/refunds",
-          new URLSearchParams({
-            payment_intent: o.stripe_payment_intent_id,
-            amount: String(paid),
-            reason: "requested_by_customer",
-            "metadata[order_id]": String(id),
-            "metadata[user_id]": String(o.user_id),
-          }),
-          "potion-refund-" + id,
-        );
-        if (["failed", "canceled"].includes(refund.status))
-          throw Error("Refund failed");
-      } catch {
-        return invalid(
-          c,
-          "Stripe did not accept the refund. Nothing was changed.",
-          502,
-        );
-      }
-    }
     await c.q("UPDATE orders SET refunded=1 WHERE id=? AND refunded=0", id);
     c.changes = { refunded: [0, 1], total: o.total };
     return saved(c, url);
@@ -2096,20 +2062,8 @@ async function orders(c: Context, id: number, tab: string) {
       ["Event", e(o.event)],
       ["Subtotal", money(o.total - tax - fees)],
       ["Sales tax", money(tax)],
-      ["Stripe fees", money(fees)],
+      ["Fees", money(fees)],
       ["Total", money(o.total)],
-      ...(o.stripe_payment_intent_id
-        ? ([
-            [
-              "Payment",
-              link(
-                "https://dashboard.stripe.com/payments/" +
-                  o.stripe_payment_intent_id,
-                o.stripe_payment_intent_id,
-              ),
-            ],
-          ] as [string, string][])
-        : []),
     ]) +
       "<h2>Tickets</h2>" +
       table(
@@ -2149,21 +2103,7 @@ async function carts(c: Context, id: number, tab: string) {
   );
   if (!cart) return missing(c);
   const url = l.path + "/" + id;
-  if (post) {
-    if (c.form.get("action") !== "complete") return missing(c);
-    const [order] = await c.q<{ id: number }>(
-      `INSERT INTO orders(user_id,event_id,created_at,total,cart_id,stripe_checkout_id,tax,fees)
- SELECT c.user_id,c.event_id,?,c.total,c.id,c.stripe_checkout_id,c.tax,c.fees FROM carts c
- WHERE c.id=? AND ${cartStatus}='Expired' AND c.stripe_checkout_id IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM orders WHERE cart_id=c.id)
- AND NOT EXISTS(SELECT 1 FROM cart_items i JOIN purchased_tickets p ON p.reserved_ticket_id=i.reserved_ticket_id WHERE i.cart_id=c.id) RETURNING id`,
-      c.now,
-      id,
-    );
-    if (!order) return invalid(c, "This cart cannot be completed.", 409);
-    c.changes = { order: order.id };
-    return saved(c, "/admin/orders/" + order.id);
-  }
+  if (post) return missing(c);
   const items = await c.q<Row>(
     "SELECT i.*,t.name ticket,t.price current FROM cart_items i JOIN ticket_types t ON t.id=i.ticket_type_id WHERE i.cart_id=?",
     id,
@@ -2196,17 +2136,7 @@ async function carts(c: Context, id: number, tab: string) {
           String(i.quantity),
           money(i.price ?? i.current),
         ]),
-      ) +
-      (cart.state === "Expired" && cart.stripe_checkout_id && !cart.order_id
-        ? actions(
-            button(
-              url,
-              "complete",
-              "Complete cart",
-              "Issue these tickets and create an order WITHOUT requiring payment?",
-            ),
-          )
-        : ""),
+      ),
   );
 }
 
@@ -2222,7 +2152,6 @@ const userTabs = [
   ["reserved", "Reserved Tickets"],
   ["shifts", "Shifts"],
   ["scans", "Gate Scans"],
-  ["stripe", "Stripe Data"],
   ["audits", "Audit Log"],
 ] as const;
 const userLists: Record<string, Listing> = {
@@ -2482,7 +2411,7 @@ async function users(c: Context, id: number, tab: string) {
   const available = userTabs.filter(
     ([key]) =>
       c.user.admin ||
-      !["edit", "carts", "shifts", "scans", "stripe", "audits"].includes(key),
+      !["edit", "carts", "shifts", "scans", "audits"].includes(key),
   );
   if (!available.some(([key]) => key === tab)) return missing(c);
   const nav = tabs(
@@ -2499,52 +2428,6 @@ async function users(c: Context, id: number, tab: string) {
     return (await update(c, "users", id, values))
       ? saved(c, url)
       : invalid(c, "Another account uses this email address.", 409);
-  }
-  if (tab === "stripe") {
-    if (post) return missing(c);
-    let body = `<p>${link(url + "/stripe?fetch=1", "Fetch payment intents")}</p>`;
-    if (!c.config.STRIPE_SECRET_KEY) body = "<p>Stripe is not configured.</p>";
-    else if (new URL(c.req.url).searchParams.has("fetch")) {
-      const { data } = await stripeApi<{ data: Row[] }>(
-        c.config,
-        "/payment_intents/search?" +
-          new URLSearchParams({
-            query: `metadata['user_id']:'${id}'`,
-            limit: "100",
-            "expand[]": "data.latest_charge",
-          }),
-      );
-      body = table(
-        "Payment intents",
-        ["Payment", "Date", "Amount", "Status", "Cart", "Tickets"],
-        data.map((p) => [
-          link("https://dashboard.stripe.com/payments/" + p.id, p.id),
-          when(
-            c,
-            new Date(p.created * 1000)
-              .toISOString()
-              .slice(0, 19)
-              .replace("T", " "),
-          ),
-          money(p.amount / 100),
-          e(
-            p.latest_charge?.refunded
-              ? "refunded"
-              : p.latest_charge?.disputed
-                ? "disputed"
-                : String(p.status).replaceAll("_", " "),
-          ),
-          /^\d+$/.test(p.metadata?.cart_id ?? "")
-            ? link(
-                "/admin/carts/" + p.metadata.cart_id,
-                "#" + p.metadata.cart_id,
-              )
-            : "",
-          e(p.metadata?.ticket_quantity),
-        ]),
-      );
-    }
-    return c.render(u.display, nav + body);
   }
   if (tab) {
     if (post) return missing(c);

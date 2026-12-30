@@ -6,7 +6,6 @@ import favicon from "../views/logo.svg?raw";
 import client from "../views/portal.js.txt?raw";
 import { profileAction } from "./profile";
 import { auth } from "./auth";
-import { shop, webhook } from "./shop";
 import { volunteer } from "./volunteer";
 import { art } from "./art";
 import { gate, gateAssets } from "./gate";
@@ -30,7 +29,7 @@ const headers = {
   "Content-Type": "text/html; charset=utf-8",
   "Cache-Control": "private, no-store",
   "Content-Security-Policy":
-    "default-src 'none'; img-src 'self'; script-src 'self'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'",
+    "default-src 'none'; img-src 'self'; script-src 'self'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "same-origin",
 };
@@ -82,7 +81,6 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     });
   const post = req.method === "POST";
   const [, area, section] = path.split("/");
-  if (path === "/stripe/webhook" && post) return webhook(req, config, query);
   const management = area === "admin",
     atGate = area === "gate";
   const account = [
@@ -98,7 +96,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     account ||
     management ||
     atGate ||
-    ["purchase", "cart", "profile", "volunteer", "art-grants"].includes(area) ||
+    ["profile", "volunteer", "art-grants"].includes(area) ||
     path === "/notifications" ||
     path === "/select";
   if (
@@ -328,7 +326,6 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     if (area === "profile") return await profileAction(ctx);
     if (area === "volunteer") return await volunteer(ctx);
     if (area === "art-grants") return await art(ctx);
-    if (area === "purchase" || area === "cart") return await shop(ctx);
     if (path === "/notifications") {
       if (post) {
         await query(
@@ -369,7 +366,7 @@ async function route(req: Request, config: Config, query: Query, date: Date) {
     body += "</section>";
     if (reserved.length)
       body +=
-        '<p class="alert">You have reserved tickets for this event! <a href="/purchase">View tickets</a></p>';
+        '<p class="alert">You have reserved tickets for this event! <a href="/profile">View tickets</a></p>';
     if (user.pending)
       body +=
         '<p class="alert">You have pending ticket transfers. <a href="/profile/transfers">View transfers</a></p>';

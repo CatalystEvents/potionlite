@@ -100,7 +100,6 @@ test("every admin page renders for an administrator, and none for participants",
       "reserved",
       "shifts",
       "scans",
-      "stripe",
       "audits",
     ].map((t) => "/users/17/" + t),
     "/orders",
@@ -135,6 +134,7 @@ test("every admin page renders for an administrator, and none for participants",
     );
   }
   for (const path of [
+    "/users/17/stripe",
     "/nope",
     "/events/999",
     "/orders/9",
@@ -288,12 +288,9 @@ test("waivers and page content are sanitized, and signed waivers are frozen", as
   expect(waiver_title).toBe("Release");
   expect(waiver).toStartWith("<p>Agree</p>");
   expect(waiver).not.toMatch(/script>|onclick/);
-  await visit("/admin/events/17/content", {
-    page: "ticket-purchase",
-    content: "<h2>Bring ID</h2>",
-  });
-  db.exec("UPDATE events SET lockdown=0 WHERE id=17");
-  expect(await text("/purchase", participant)).toContain("<h2>Bring ID</h2>");
+  const editor = await text("/admin/events/17/content");
+  expect(editor).toContain("Home Page");
+  expect(editor).not.toMatch(/Ticket Purchase Page|Checkout/);
 });
 test("ticket types keep their price after a sale", async () => {
   expect(
@@ -488,38 +485,14 @@ test("permanent deletion checks every foreign key in the schema", () => {
       list.sort(),
     );
 });
-test("refunds go through Stripe once, void tickets and notify the buyer", async () => {
-  const keys = { STRIPE_SECRET_KEY: "test" };
-  expect(
-    (await visit("/admin/orders/71", { action: "refund" }, admin, keys)).status,
-  ).toBe(409);
-  db.exec("UPDATE orders SET stripe_payment_intent_id='pi_1' WHERE id=71");
-  const mock = spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response("{}", { status: 402 }),
+test("paid orders cannot be refunded here, free orders can", async () => {
+  const paid = await visit("/admin/orders/71", { action: "refund" });
+  expect(paid.status).toBe(409);
+  expect(one("SELECT refunded FROM orders WHERE id=71").refunded).toBe(0);
+  db.exec("UPDATE orders SET total=0 WHERE id=71");
+  expect((await visit("/admin/orders/71", { action: "refund" })).status).toBe(
+    302,
   );
-  try {
-    expect(
-      (await visit("/admin/orders/71", { action: "refund" }, admin, keys))
-        .status,
-    ).toBe(502);
-    expect(one("SELECT refunded FROM orders WHERE id=71").refunded).toBe(0);
-    mock.mockResolvedValue(Response.json({ status: "succeeded" }));
-    expect(
-      (await visit("/admin/orders/71", { action: "refund" }, admin, keys))
-        .status,
-    ).toBe(302);
-    const init = mock.mock.calls.at(-1)![1]!;
-    expect((init.body as URLSearchParams).get("amount")).toBe("14500");
-    expect(init.headers).toMatchObject({
-      "Idempotency-Key": "potion-refund-71",
-    });
-    expect(
-      (await visit("/admin/orders/71", { action: "refund" }, admin, keys))
-        .status,
-    ).toBe(409);
-  } finally {
-    mock.mockRestore();
-  }
   expect(
     one(
       "SELECT deleted_at IS NOT NULL gone FROM purchased_tickets WHERE id=108",
@@ -531,39 +504,14 @@ test("refunds go through Stripe once, void tickets and notify the buyer", async 
   expect(await text("/admin/orders/71")).toContain("(Refunded)");
 });
 test("an order with a transferred ticket cannot be refunded", async () => {
-  db.exec(
-    "UPDATE orders SET stripe_payment_intent_id='pi_1' WHERE id=71; UPDATE purchased_tickets SET user_id=18 WHERE id=108",
-  );
-  const response = await visit(
-    "/admin/orders/71",
-    { action: "refund" },
-    admin,
-    { STRIPE_SECRET_KEY: "test" },
-  );
+  db.exec("UPDATE purchased_tickets SET user_id=18 WHERE id=108");
+  const response = await visit("/admin/orders/71", { action: "refund" });
   expect([response.status, (await response.text()).includes("#108")]).toEqual([
     409,
     true,
   ]);
 });
-test("expired checkouts can be completed and pending transfers deleted", async () => {
-  expect((await visit("/admin/carts/61", { action: "complete" })).status).toBe(
-    409,
-  );
-  db.exec(`INSERT INTO carts(id,user_id,event_id,created_at,expiration_date,selection,total,status) VALUES(70,18,17,'2026-01-01 00:00:00','2026-01-01 00:10:00','[{"id":51,"reservation":null,"quantity":2,"price":145,"name":"Weekend pass"}]',290,'expired');
- UPDATE carts SET stripe_checkout_id='cs_1' WHERE id=70`);
-  expect(
-    (await visit("/admin/carts/70", { action: "complete" })).headers.get(
-      "location",
-    ),
-  ).toMatch(/^\/admin\/orders\/\d+/);
-  expect(
-    one(
-      "SELECT count(*) n FROM purchased_tickets WHERE user_id=18 AND ticket_type_id=51",
-    ).n,
-  ).toBe(2);
-  expect((await visit("/admin/carts/70", { action: "complete" })).status).toBe(
-    409,
-  );
+test("pending transfers can be deleted", async () => {
   expect(
     (await visit("/admin/ticket-transfers/41", { action: "delete" })).status,
   ).toBe(302);

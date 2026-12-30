@@ -5,11 +5,6 @@ import { Parser } from "htmlparser2";
 import privacy from "../views/privacy-policy.html?raw";
 import terms from "../views/terms-of-service.html?raw";
 export type Config = {
-  STRIPE_SECRET_KEY?: string;
-  STRIPE_WEBHOOK_SECRET?: string;
-  SALES_TAX_RATE?: string;
-  STRIPE_FEE_PERCENTAGE?: string;
-  STRIPE_FEE_FLAT?: string;
   APP_KEY?: string;
   RESEND_API_KEY?: string;
   ORG_NAME: string;
@@ -161,7 +156,6 @@ export function panel(
     ["/", "Dashboard", "home"],
     ["/profile", "My Profile", "profile"],
   ];
-  if (event.active) items.push(["/purchase", "Purchase Tickets", "ticket"]);
   items.push(["/volunteer", "Volunteer", "calendar"]);
   if (event.voting_enabled)
     items.push(["/art-grants", "Art Grants", "document"]);

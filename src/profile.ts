@@ -173,8 +173,6 @@ async function tickets(c: Context, event: Event) {
         link(t),
       ]),
     );
-  if (event.active && event.end_date > now.slice(0, 10))
-    body += '<p><a href="/purchase">Purchase Tickets</a></p>';
   return page(c, body);
 }
 function label(t: Ticket) {

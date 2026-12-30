@@ -52,7 +52,9 @@ function post(path: string, origin = config.APP_URL, extra = "") {
     now,
   );
 }
-const tickets = async () => (await get("/purchase")).text();
+const profile = async () => (await get("/profile")).text();
+const alerted = async () =>
+  (await (await get("/")).text()).includes("You have reserved tickets");
 test("Blade configuration values are escaped, public and fully substituted", async () => {
   for (const path of ["/terms-of-service", "/privacy-policy"]) {
     const html = await (await get(path, false)).text();
@@ -67,9 +69,7 @@ test("private pages require a valid session, logout revokes it", async () => {
   expect((await get("/login", false)).headers.get("Referrer-Policy")).toBe(
     "same-origin",
   );
-  expect((await get("/purchase", false)).headers.get("location")).toBe(
-    "/login",
-  );
+  expect((await get("/profile", false)).headers.get("location")).toBe("/login");
   expect((await post("/login", "https://other.example")).status).toBe(403);
   expect((await post("/login")).headers.get("set-cookie")).toContain(
     "HttpOnly; SameSite=Lax; Secure",
@@ -87,65 +87,50 @@ test("explicit event selection and soft deletion", async () => {
   db.exec(
     "INSERT INTO events (id,name,location,start_date,end_date,active,tickets_locked,deleted_at) VALUES (2,'Other event',NULL,'2029-01-01','2029-01-02',1,0,NULL); UPDATE sessions SET active_event_id=2",
   );
-  expect(await tickets()).not.toContain("Weekend pass");
-  expect(await tickets()).not.toContain("Volunteer pass");
+  expect(await profile()).not.toContain("Weekend pass");
+  expect(await profile()).not.toContain("Volunteer pass");
   db.exec("UPDATE events SET deleted_at='2026-01-01' WHERE id=2");
   expect((await get("/")).status).toBe(404);
 });
 test("dashboard preserves formatting and strips unsafe markup", async () => {
   db.exec(
-    `UPDATE page_contents SET title='<script>',content='<p onclick="oops"><a href="javascript:alert(1)">Bad</a><strong>Hi</strong><a href="/purchase">Tickets</a></p>'`,
+    `UPDATE page_contents SET title='<script>',content='<p onclick="oops"><a href="javascript:alert(1)">Bad</a><strong>Hi</strong><a href="/profile">Tickets</a></p>'`,
   );
   const html = await (await get("/")).text();
   expect(html).toContain("&lt;script&gt;");
-  expect(html).toContain('<strong>Hi</strong><a href="/purchase">');
+  expect(html).toContain('<strong>Hi</strong><a href="/profile">');
   expect(html).not.toMatch(/onclick|javascript:/);
 });
-test("inclusive sale boundaries, admission first, active cart holds and purchased count", async () => {
-  db.exec(`UPDATE ticket_types SET quantity=2,sale_start_date='2027-04-20 12:00:00',sale_end_date='2027-04-20 12:00:00' WHERE id=2;
- INSERT INTO purchased_tickets (id,ticket_type_id,user_id,reserved_ticket_id,deleted_at) VALUES (1,2,1,NULL,NULL);
- INSERT INTO carts (id,expiration_date) VALUES (1,'2027-04-20 12:00:01');
- INSERT INTO cart_items (id,cart_id,ticket_type_id,quantity) VALUES (1,1,2,1)`);
-  expect(await tickets()).not.toContain("Weekend pass");
-  db.exec("UPDATE carts SET expiration_date='2027-04-20 12:00:00'");
-  expect(await tickets()).toMatch(/Weekend pass.*Parking/);
-  db.exec(
-    "UPDATE ticket_types SET sale_start_date='2028-01-01 00:00:00',sale_end_date='2029-01-01 00:00:00'",
+test("ticket sales and checkout are not part of this portal", async () => {
+  for (const path of ["/purchase", "/cart", "/purchase/checkout"])
+    expect((await get(path)).status).toBe(404);
+  expect((await post("/stripe/webhook")).status).toBe(404);
+  expect(await (await get("/")).text()).not.toContain('href="/purchase"');
+  expect((await get("/")).headers.get("content-security-policy")).toContain(
+    "form-action 'self';",
   );
-  expect(await tickets()).toContain("on 2028-01-01 00:00:00 UTC");
 });
-test("reservation eligibility, transfer notices and past purchases", async () => {
-  expect(await tickets()).toContain("Volunteer pass");
+test("reservation eligibility and transfer notices", async () => {
+  expect(await alerted()).toBe(true);
   db.exec(
     "INSERT INTO ticket_transfers (id,recipient_email,recipient_user_id,completed) VALUES(1,'demo@example.org',NULL,0); INSERT INTO ticket_transfer_items VALUES(1,'reservedTicket',1)",
   );
-  expect(await tickets()).not.toContain("Volunteer pass");
+  expect(await alerted()).toBe(false);
   expect(await (await get("/")).text()).toContain("pending ticket transfers");
   db.exec("UPDATE ticket_transfers SET completed=1");
-  expect(await tickets()).toContain("Volunteer pass");
+  expect(await alerted()).toBe(true);
   db.exec(
     "INSERT INTO purchased_tickets (id,ticket_type_id,user_id,reserved_ticket_id,deleted_at) VALUES(1,3,1,1,'2026-01-01')",
   );
-  expect(await tickets()).not.toContain("Volunteer pass");
+  expect(await alerted()).toBe(false);
 });
 test("reservations without a deadline follow sale dates and ownership", async () => {
   db.exec("UPDATE reserved_tickets SET expiration_date=NULL");
-  expect(await tickets()).not.toContain("Volunteer pass");
+  expect(await alerted()).toBe(false);
   db.exec("UPDATE reserved_tickets SET ticket_type_id=2");
-  expect(await tickets()).toContain("Your Reserved Tickets");
+  expect(await alerted()).toBe(true);
   db.exec("UPDATE reserved_tickets SET user_id=NULL");
-  expect(await tickets()).not.toContain("Your Reserved Tickets");
-});
-test("lockdown and event end hide all inventory", async () => {
-  for (const update of [
-    "tickets_locked=1",
-    "tickets_locked=0,end_date='2027-04-20'",
-  ]) {
-    db.exec("UPDATE events SET " + update);
-    const html = await tickets();
-    expect(html).toContain("Ticket sales are closed.");
-    expect(html).not.toContain("Volunteer pass");
-  }
+  expect(await alerted()).toBe(false);
 });
 
 import { convert } from "../scripts/import";
